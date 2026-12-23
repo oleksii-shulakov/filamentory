@@ -11,7 +11,11 @@ export type { CatalogColor, CatalogMaterial }
 
 let current: Catalog = bundled as Catalog
 let byCode = new Map<string, CatalogColor>()
-const index = () => (byCode = new Map(current.colors.map((c) => [c.code, c])))
+let bySku = new Map<string, CatalogColor>()
+const index = () => {
+  byCode = new Map(current.colors.map((c) => [c.code, c]))
+  bySku = new Map(current.colors.filter((c) => c.sku).map((c) => [c.sku, c]))
+}
 index()
 
 export const catalog = () => current
@@ -24,7 +28,8 @@ export function setCatalog(c: Catalog) {
 /** Use a catalogue saved earlier on this device, if it is newer than the bundled one. */
 export async function loadStoredCatalog(): Promise<void> {
   const saved = await getMeta<Catalog | null>('catalog', null)
-  if (saved?.colors?.length && saved.fetchedAt > current.fetchedAt) setCatalog(saved)
+  // Older saved catalogues have no SKUs: keep the bundled one then.
+  if (saved?.colors?.length && 'sku' in saved.colors[0] && saved.fetchedAt > current.fetchedAt) setCatalog(saved)
 }
 
 export async function storeCatalog(c: Catalog): Promise<void> {
@@ -47,6 +52,9 @@ export function colorsFor(material: string): CatalogColor[] {
 }
 
 export const colorByCode = (code: string) => byCode.get(code.trim())
+
+/** Colour by the box SKU prefix, e.g. "A15-B0" (PLA Galaxy Purple). */
+export const colorBySku = (sku: string) => bySku.get(sku.trim().toUpperCase())
 
 /** Find a colour by name, preferring the given material line. */
 export function findColor(material: string, name: string): CatalogColor | undefined {

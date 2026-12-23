@@ -20,6 +20,7 @@ export interface CatalogMaterial {
 
 export interface CatalogColor {
   code: string // label code, e.g. "10300"
+  sku: string // box SKU prefix, e.g. "A00-A0" (from "A00-A0-1.75-1000-SPL")
   materialId: string
   line: string // material name, e.g. "PLA Basic"
   name: string // English name as on the label
@@ -62,9 +63,11 @@ export function parseColors(json: string): CatalogColor[] {
     const code = String(r.fila_color_code ?? '')
     const line = String(r.fila_type ?? '')
     if (!code || !line || !hexes.length) continue
+    const materialId = String(r.fila_id ?? '')
     out.push({
       code,
-      materialId: String(r.fila_id ?? ''),
+      sku: r.color_code ? `${materialId.replace(/^GF/, '')}-${String(r.color_code)}` : '',
+      materialId,
       line,
       name: names.en || Object.values(names)[0] || code,
       hex: hexes[0],

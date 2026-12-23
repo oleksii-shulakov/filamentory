@@ -3,13 +3,14 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Capacitor } from '@capacitor/core'
 import { App as CapApp } from '@capacitor/app'
 import { blankSpool, db, percent, restore, saveSpool, softDelete, type Spool } from './data/db'
-import { loadStoredCatalog } from './data/catalog'
+import { colorByCode, loadStoredCatalog } from './data/catalog'
 import { getSyncSettings, syncNow } from './data/sync'
 import { SpoolDisk } from './components/SpoolDisk'
 import { SpoolEditor } from './components/SpoolEditor'
 import { Settings } from './components/Settings'
 import { Sheet } from './components/Sheet'
-import { readLabel } from './features/label'
+import { scanPhoto } from './features/label'
+import { productCode } from './features/barcode'
 import { nfcMode, readTag, type NfcMode, type TagRead } from './features/nfc'
 import { parseSpoolId } from './features/links'
 import { t, useLang } from './i18n'
@@ -180,17 +181,41 @@ export default function App() {
   async function onPhoto(file: File) {
     setOcr(0)
     try {
-      const g = await readLabel(file, (p) => setOcr(p))
+      // Barcode first, then the SKU line under it, then the whole photo as text.
+      const { barcode: hit, guess: g } = await scanPhoto(file, (p) => setOcr(p))
+
+      // Our own spool QR code: open that spool.
+      const linked = parseSpoolId(hit?.text)
+      const own = linked ? all.find((s) => s.id === linked) : undefined
+      if (own) {
+        setEditing({ spool: own, isNew: false })
+        return
+      }
+
+      // A box barcode seen before on another spool identifies the filament even when the text is unreadable.
+      const ean = productCode(hit)
+      const twin = ean ? await db.spools.where('barcode').equals(ean).first() : undefined
+      const fromTwin = !g.matchedBy || g.matchedBy === 'name' ? (twin?.colorCode ? colorByCode(twin.colorCode) : undefined) : undefined
+
       const spool = blankSpool({
-        brand: g.brand ?? 'Bambu Lab',
-        material: g.material ?? 'PLA Basic',
-        colorName: g.colorName ?? '',
-        colorCode: g.colorCode ?? '',
-        hex: g.hex ?? '#9aa0a6',
+        brand: fromTwin ? 'Bambu Lab' : (g.brand ?? 'Bambu Lab'),
+        material: fromTwin?.line ?? g.material ?? 'PLA Basic',
+        colorName: fromTwin?.name ?? g.colorName ?? '',
+        colorCode: fromTwin?.code ?? g.colorCode ?? '',
+        hex: fromTwin?.hex ?? g.hex ?? '#9aa0a6',
+        barcode: ean,
+        ...(g.refill !== undefined ? { refill: g.refill } : {}),
         ...(g.netWeight ? { netWeight: g.netWeight, remaining: g.netWeight } : {}),
       })
-      setEditing({ spool, isNew: true, ocrText: g.rawText.trim() })
-      notify(g.colorName || g.material ? t('Перевір розпізнане і збережи') : t('Не вдалося розпізнати — заповни вручну'))
+      const how = fromTwin ? 'barcode' : g.matchedBy
+      setEditing({ spool, isNew: true, ocrText: [hit ? `${hit.format}: ${hit.text}` : '', g.rawText.trim()].filter(Boolean).join('\n\n') })
+      notify(
+        how === 'sku' ? t('Розпізнано за артикулом — перевір і збережи')
+        : how === 'barcode' ? t('Розпізнано за штрихкодом — перевір і збережи')
+        : how === 'code' ? t('Розпізнано за кодом кольору — перевір і збережи')
+        : how === 'name' ? t('Розпізнано за назвою — перевір колір і збережи')
+        : t('Не вдалося розпізнати — заповни вручну'),
+      )
     } catch (e) {
       notify(t('Помилка розпізнавання: ') + (e as Error).message)
       setEditing({ spool: blankSpool(), isNew: true })

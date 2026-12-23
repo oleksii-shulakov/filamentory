@@ -25,6 +25,7 @@ export interface Spool {
   driedAt: string // yyyy-mm-dd or ''
   notes: string
   tagUid: string // NFC tag UID linked to this spool ('' if none)
+  barcode: string // EAN/UPC from the box ('' if none); a known barcode identifies the next spool instantly
   createdAt: number
   updatedAt: number
   deleted: 0 | 1
@@ -44,6 +45,9 @@ class FilamentDB extends Dexie {
     this.version(1).stores({
       spools: 'id, updatedAt, dirty, deleted, location, material, tagUid',
       meta: 'key',
+    })
+    this.version(2).stores({
+      spools: 'id, updatedAt, dirty, deleted, location, material, tagUid, barcode',
     })
   }
 }
@@ -76,6 +80,7 @@ export function blankSpool(partial: Partial<Spool> = {}): Spool {
     driedAt: '',
     notes: '',
     tagUid: '',
+    barcode: '',
     createdAt: now,
     updatedAt: now,
     deleted: 0,

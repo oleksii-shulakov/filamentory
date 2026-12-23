@@ -1,0 +1,50 @@
+{
+  "name": "filamentory",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "predev": "node scripts/copy-ocr.mjs && node scripts/make-icons.mjs",
+    "dev": "vite --host",
+    "prebuild": "node scripts/copy-ocr.mjs && node scripts/make-icons.mjs",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host",
+    "lint": "oxlint",
+    "cap:sync": "npm run build && npx cap sync && npm run native:config",
+    "cap:android": "npm run cap:sync && npx cap open android",
+    "cap:ios": "npm run cap:sync && npx cap open ios",
+    "server": "node ../server/server.mjs",
+    "import:bambu": "tsx scripts/import-bambu.ts",
+    "native:config": "node scripts/configure-native.mjs"
+  },
+  "dependencies": {
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
+    "@capgo/capacitor-nfc": "^9.0.1",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "dexie": "^4.4.7",
+    "dexie-react-hooks": "^4.4.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
+    "@types/node": "^26.6.12",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "oxlint": "^1.97.0",
+    "sharp": "^0.35.6",
+    "tsx": "^4.23.16",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.3",
+    "vite-plugin-pwa": "^2.0.0",
+    "xcode": "^4.0.0"
+  },
+  "build": 1
+}

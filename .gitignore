@@ -1,0 +1,10 @@
+node_modules/
+app/dist/
+app/public/ocr/
+app/android/keystore.properties
+*.jks
+*.keystore
+.DS_Store
+server/data.json
+app/public/icon-192.png
+app/public/icon-512.png

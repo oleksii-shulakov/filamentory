@@ -1,0 +1,246 @@
+import { useSyncExternalStore } from 'react'
+
+/**
+ * Two UI languages. Ukrainian strings are the source text and the keys; English lives in EN below.
+ * t('Залишок: {g} г', { g: 750 })  →  "Remaining: 750 g" in English.
+ * A missing English entry falls back to Ukrainian, so nothing ever shows blank.
+ */
+export type Lang = 'uk' | 'en'
+export const LANGS: [Lang, string][] = [
+  ['uk', 'Українська'],
+  ['en', 'English'],
+]
+
+function detect(): Lang {
+  try {
+    const saved = localStorage.getItem('lang')
+    if (saved === 'uk' || saved === 'en') return saved
+  } catch {
+    /* storage unavailable */
+  }
+  const nav = (typeof navigator !== 'undefined' && navigator.language) || 'uk'
+  return /^(uk|ru|be)\b/i.test(nav) ? 'uk' : 'en'
+}
+
+let lang: Lang = detect()
+const listeners = new Set<() => void>()
+
+export const getLang = () => lang
+export const locale = () => (lang === 'uk' ? 'uk-UA' : 'en-GB')
+
+export function setLang(l: Lang) {
+  lang = l
+  try {
+    localStorage.setItem('lang', l)
+  } catch {
+    /* ignore */
+  }
+  applyDocument()
+  listeners.forEach((f) => f())
+}
+
+function applyDocument() {
+  if (typeof document === 'undefined') return
+  document.documentElement.lang = lang
+  document.title = 'Filamentory'
+}
+
+/** Re-render a component when the language changes. */
+export function useLang(): Lang {
+  return useSyncExternalStore(
+    (f) => (listeners.add(f), () => listeners.delete(f)),
+    () => lang,
+    () => lang,
+  )
+}
+
+export function t(text: string, vars?: Record<string, string | number>): string {
+  let out = lang === 'en' ? (EN[text] ?? text) : text
+  if (vars) for (const [k, v] of Object.entries(vars)) out = out.split(`{${k}}`).join(String(v))
+  return out
+}
+
+/** Count with the right word form: tn(5, ['колір','кольори','кольорів'], ['colour','colours']) */
+export function tn(n: number, uk: [string, string, string], en: [string, string]): string {
+  if (lang === 'en') return `${n} ${n === 1 ? en[0] : en[1]}`
+  const d = n % 10, h = n % 100
+  return `${n} ${d === 1 && h !== 11 ? uk[0] : d >= 2 && d <= 4 && (h < 12 || h > 14) ? uk[1] : uk[2]}`
+}
+
+const EN: Record<string, string> = {
+  // header, filters, list
+  'Філамент': 'Filament',
+  'Налаштування': 'Settings',
+  'Котушок': 'Spools',
+  'Залишок': 'Remaining',
+  'кг': 'kg',
+  'г': 'g',
+  'Закінчуються': 'Running low',
+  'Пошук: колір, матеріал, місце…': 'Search: colour, material, place…',
+  'Усі': 'All',
+  'Місце': 'Location',
+  'Усі місця': 'All locations',
+  'Сортування': 'Sort',
+  'За місцем': 'By location',
+  'За кольором': 'By colour',
+  'За залишком': 'By amount left',
+  'За матеріалом': 'By material',
+  'Нові спершу': 'Newest first',
+  'Мало': 'Low',
+  'Порожні': 'Empty',
+  'Завантаження…': 'Loading…',
+  'Каталог порожній': 'No spools yet',
+  'Сфотографуй етикетку котушки або додай вручну. Усе зберігається на цьому пристрої.':
+    'Take a photo of a spool label or add one by hand. Everything is stored on this device.',
+  'Нічого не знайдено за цими фільтрами.': 'Nothing matches these filters.',
+  'Без назви': 'Unnamed',
+  'Без місця': 'No location',
+  'нова': 'new',
+  'Фото етикетки': 'Scan label',
+  'Додати вручну': 'Add by hand',
+  '+ Вручну': '+ Add',
+  'Читаю етикетку… {p}%': 'Reading the label… {p}%',
+  'Перший раз завантажується модуль розпізнавання.': 'The first time, the recognition module loads.',
+  'Піднеси телефон до мітки на котушці…': 'Hold your phone to the spool tag…',
+  'Ця мітка ще не прив’язана до жодної котушки.': 'This tag is not linked to any spool yet.',
+  'Номер мітки:': 'Tag ID:',
+  'Нова котушка з цією міткою': 'New spool with this tag',
+  'Сканувати ще': 'Scan again',
+  'Повернути': 'Undo',
+  'Котушку з цієї мітки не знайдено на цьому пристрої': 'The spool for this tag is not on this device',
+  '«{name}» видалено': '“{name}” deleted',
+  'Перевір розпізнане і збережи': 'Check what was recognised and save',
+  'Не вдалося розпізнати — заповни вручну': 'Could not recognise it — fill in by hand',
+  'Помилка розпізнавання: ': 'Recognition error: ',
+  'Не вдалося прочитати мітку': 'Could not read the tag',
+  'Закрити': 'Close',
+
+  // editor
+  'Нова котушка': 'New spool',
+  'Котушка': 'Spool',
+  'Запакована': 'Sealed',
+  'Відкрита': 'Opened',
+  'Закінчилась': 'Used up',
+  'Видалити': 'Delete',
+  'Скасувати': 'Cancel',
+  'Зберегти': 'Save',
+  'Залишок, %': 'Remaining, %',
+  '{r} г з {n} г': '{r} g of {n} g',
+  'Зважити: вага котушки з філаментом, г': 'Weigh: spool with filament, g',
+  'наприклад 742': 'e.g. 742',
+  'Порахувати': 'Calculate',
+  'Залишок: {g} г': 'Remaining: {g} g',
+  'Матеріал': 'Material',
+  'Виробник': 'Brand',
+  'Колір': 'Colour',
+  'назва або код 10100': 'name or code 10100',
+  'Відтінок': 'Shade',
+  'Стан': 'Status',
+  'Нетто, г': 'Net weight, g',
+  'Порожня котушка, г': 'Empty spool, g',
+  'Сушив': 'Dried on',
+  'Очистити дату': 'Clear date',
+  'Сьогодні': 'Today',
+  'Рефіл (без котушки)': 'Refill (no spool)',
+  'Код кольору': 'Colour code',
+  'Сопло {a}–{b} °C': 'Nozzle {a}–{b} °C',
+  'Стіл {t} °C': 'Bed {t} °C',
+  '{d} г/см³': '{d} g/cm³',
+  'Нотатки': 'Notes',
+  'Мітка на котушці': 'Spool tag',
+  'Прив’язана мітка': 'Linked tag',
+  'Наклей NFC-наліпку NTAG213/215 і запиши на неї посилання. Торкнешся телефоном — відкриється ця котушка.':
+    'Stick an NTAG213/215 NFC sticker on the spool and write the link to it. Tap it with your phone to open this spool.',
+  'Піднеси телефон до наліпки…': 'Hold your phone to the sticker…',
+  'Записати NFC-наліпку': 'Write NFC sticker',
+  'Прив’язати наявну мітку': 'Link existing tag',
+  'NFC тут недоступний (iPhone у браузері або комп’ютер). Працює в додатку на iOS/Android і в Chrome на Android. Поки що — QR-код:':
+    'NFC is not available here (iPhone browser or computer). It works in the iOS/Android app and in Chrome on Android. Meanwhile, use the QR code:',
+  'QR-код котушки': 'Spool QR code',
+  'Посилання для мітки або QR': 'Link for a tag or QR',
+  'Копіювати': 'Copy',
+  'Розпізнаний текст етикетки': 'Recognised label text',
+  'Мітку записано': 'Tag written',
+  'Не вдалося записати': 'Could not write',
+  'Мітка не повідомила свій номер': 'The tag did not report its ID',
+  'Мітку прив’язано — не забудь зберегти': 'Tag linked — remember to save',
+  'Не вдалося прочитати': 'Could not read',
+  'Посилання скопійовано': 'Link copied',
+  'Не вдалося скопіювати': 'Could not copy',
+
+  'З каталогу Bambu Lab: матеріал і колір змінюються через «Філамент».':
+    'From the Bambu Lab catalogue: change material and colour with “Filament”.',
+  'Відв’язати від каталогу': 'Unlink from catalogue',
+
+  // filament picker
+  'Вибрати філамент': 'Choose filament',
+  '{n} кольорів Bambu Lab': '{n} Bambu Lab colours',
+  'Пошук: колір, матеріал або код': 'Search: colour, material or code',
+  'Усі матеріали ({n})': 'All materials ({n})',
+  'Нічого не знайдено': 'Nothing found',
+
+  // material and location selects
+  'Підтримки': 'Supports',
+  'Вибери матеріал': 'Choose material',
+  'Інший…': 'Other…',
+  'Напр. eSUN PLA+': 'e.g. eSUN PLA+',
+  '+ Нове місце…': '+ New location…',
+  'Редагувати список…': 'Edit list…',
+  'Напр. Сухобокс 2': 'e.g. Dry box 2',
+  'Додати': 'Add',
+  'Назва місця {l}': 'Location name {l}',
+  'Видалити {l}': 'Delete {l}',
+  '{n} шт.': '{n} pcs',
+  'Перейменування переносить усі котушки на нове місце. Видалити можна лише порожнє місце.':
+    'Renaming moves all spools to the new name. Only an empty location can be deleted.',
+  'Готово': 'Done',
+  'Перейменовано, котушок перенесено: {n}': 'Renamed, spools moved: {n}',
+  'Перейменовано': 'Renamed',
+  'Сухобокс': 'Dry box',
+  'Полиця': 'Shelf',
+
+  // settings
+  'Мова': 'Language',
+  'Синхронізовано: надіслано {s}, отримано {r}': 'Synced: sent {s}, received {r}',
+  'Каталог оновлено: {c}, {m}': 'Catalogue updated: {c}, {m}',
+  'Не вдалося оновити каталог: ': 'Could not update the catalogue: ',
+  'Резервна копія збережена і скопійована': 'Backup saved and copied',
+  'Резервну копію збережено': 'Backup saved',
+  'Імпортовано котушок: {n}': 'Spools imported: {n}',
+  'Не вдалося імпортувати: ': 'Import failed: ',
+  'Збережено': 'Saved',
+  'Синхронізація': 'Sync',
+  'Необов’язково. Дані завжди зберігаються на цьому пристрої, сервер лише обмінюється змінами між пристроями.':
+    'Optional. Data always stays on this device; the server only exchanges changes between devices.',
+  'Адреса сервера': 'Server address',
+  'Ключ доступу': 'Access key',
+  'Синхронізую…': 'Syncing…',
+  'Синхронізувати зараз': 'Sync now',
+  'Остання: {t}': 'Last: {t}',
+  'Ще не синхронізувалось': 'Not synced yet',
+  'Каталог Bambu Lab': 'Bambu Lab catalogue',
+  '{c} з кодами етикеток і {m} із температурами. Джерело: профілі Bambu Studio на GitHub, оновлено {d}.':
+    '{c} with label codes and {m} with temperatures. Source: Bambu Studio profiles on GitHub, updated {d}.',
+  'Завантажую…': 'Downloading…',
+  'Оновити з GitHub': 'Update from GitHub',
+  'Посилання на мітках': 'Links on tags',
+  'Адреса, яку записуємо на NFC-наліпки та QR. Якщо розмістиш додаток в інтернеті, впиши його адресу — тоді мітка відкриє котушку навіть на телефоні без додатку.':
+    'The address written to NFC stickers and QR codes. If you host the app online, enter its address so a tag opens the spool even on a phone without the app.',
+  'Базова адреса (порожньо — автоматично)': 'Base address (empty = automatic)',
+  'Резервна копія': 'Backup',
+  'Експорт JSON': 'Export JSON',
+  'Імпорт…': 'Import…',
+
+  // errors from data / NFC layers
+  'У файлі кольорів нічого не знайдено': 'No colours found in the file',
+  'Невідомий формат файлу': 'Unknown file format',
+  'Сервер синхронізації не налаштовано': 'Sync server is not set up',
+  'Сервер відхилив токен': 'The server rejected the key',
+  'Помилка сервера: ': 'Server error: ',
+  'Не вдалося прочитати мітку — спробуй ще раз': 'Could not read the tag — try again',
+  'NFC недоступний на цьому пристрої': 'NFC is not available on this device',
+  'Піднеси телефон до наліпки, щоб записати': 'Hold your phone to the sticker to write it',
+  'Піднеси телефон до мітки котушки': 'Hold your phone to the spool tag',
+}
+
+applyDocument()

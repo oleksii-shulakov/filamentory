@@ -26,7 +26,7 @@ const digitsOnly = (s: string) => s.toUpperCase().replace(/[OQD]/g, '0').replace
 const letterOnly = (c: string) => ({ '8': 'B', '5': 'S', '0': 'O', '1': 'I', '2': 'Z', '6': 'G', '4': 'A' })[c] ?? c.toUpperCase()
 
 export function parseSku(text: string): Pick<LabelGuess, 'sku' | 'netWeight' | 'refill'> | null {
-  const re = /([A-Z0-9])\s?([0-9OQDILS|]{2})\s?[-–—_.]\s?([A-Z0-9])\s?([0-9OQDIL|])\s?[-–—_.]\s?1\s?[.,]\s?75(?:\s?[-–—_.]\s?([0-9OQDILS|]{3,4}))?(?:\s?[-–—_.]\s?(SPL|REF|SP|RE))?/gi
+  const re = /([A-Z0-9])\s?([0-9OQDILS|]{2})\s?[-–—_.~]\s?([A-Z0-9])\s?([0-9OQDIL|]{1,2})\s?[-–—_.~]\s?1\s?[.,]\s?7\d(?:\s?[-–—_.~]\s?([0-9OQDILS|]{3,4}))?(?:\s?[-–—_.~]\s?(SPL|REF|SP|RE))?/gi
   for (const m of text.matchAll(re)) {
     const sku = `${letterOnly(m[1])}${digitsOnly(m[2])}-${letterOnly(m[3])}${digitsOnly(m[4])}`
     if (!colorBySku(sku)) continue
@@ -67,35 +67,29 @@ export function parseLabel(text: string): LabelGuess {
     return guess
   }
 
-  // Next best: the 5-digit Bambu colour code from the spool label.
-  for (const m of text.matchAll(/(?<!\d)(\d{5})(?!\d)/g)) {
-    const c = colorByCode(m[1])
-    if (c) {
-      Object.assign(guess, { brand: 'Bambu Lab', material: c.line, colorName: c.name, colorCode: c.code, hex: c.hex, matchedBy: 'code' })
-      return guess
-    }
+  const words = new Set(text.toUpperCase().split(/[^A-Z0-9+]+/).filter(Boolean))
+  /** All words of a name present as separate words in the text (in any order: labels split "PLA" / "Silk+"). */
+  const hasWords = (name: string) => name.toUpperCase().split(/[^A-Z0-9+]+/).filter(Boolean).every((w) => words.has(w))
+  const lineNames = materialNames().sort((a, b) => squash(b).length - squash(a).length)
+  const line = lineNames.find(hasWords)
+
+  // Next best: the 5-digit Bambu colour code from the spool label. Other numbers can look like one,
+  // so a code whose material is also printed on the label wins.
+  const codes = [...text.matchAll(/(?<!\d)(\d{5})(?!\d)/g)].map((m) => colorByCode(m[1])).filter((c) => !!c)
+  const code = codes.find((c) => c.line === line) ?? codes[0]
+  if (code) {
+    Object.assign(guess, { brand: 'Bambu Lab', material: code.line, colorName: code.name, colorCode: code.code, hex: code.hex, matchedBy: 'code' })
+    return guess
   }
 
-  // Longest material name found wins ("PLA Silk+" over "PLA").
-  const mats = materialNames().sort((a, b) => squash(b).length - squash(a).length)
-  for (const m of mats) {
-    if (flat.includes(squash(m))) {
-      guess.material = m
-      break
-    }
-  }
-  if (!guess.material) {
-    for (const m of ['PETG', 'PLA', 'ABS', 'ASA', 'TPU', 'PC']) if (flat.includes(m)) { guess.material = m; break }
-  }
+  // Otherwise names, as whole words only (OCR noise is full of short letter runs like "RED").
+  if (line) guess.material = line
+  else for (const m of ['PETG', 'PLA', 'ABS', 'ASA', 'TPU', 'PC']) if (words.has(m)) { guess.material = m; break }
 
-  // Colour: longest catalogue name present in the text, preferring the detected material line.
+  // Colour: longest catalogue name present, preferring the detected material line.
   const candidates = catalog()
-    .colors.filter((c) => flat.includes(squash(c.name)))
-    .sort((a, b) => {
-      const pa = a.line === guess.material ? 1 : 0
-      const pb = b.line === guess.material ? 1 : 0
-      return squash(b.name).length - squash(a.name).length || pb - pa
-    })
+    .colors.filter((c) => hasWords(c.name))
+    .sort((a, b) => squash(b.name).length - squash(a.name).length || (b.line === guess.material ? 1 : 0) - (a.line === guess.material ? 1 : 0))
   if (candidates.length) {
     const top = candidates[0]
     const pick = candidates.find((c) => c.name === top.name && c.line === guess.material) ?? top
@@ -103,7 +97,8 @@ export function parseLabel(text: string): LabelGuess {
     guess.hex = pick.hex
     if (pick.line === guess.material) guess.colorCode = pick.code
   }
-  if (guess.material || guess.colorName) guess.matchedBy = 'name'
+  // A colour name alone in noise is not a recognition; with the material printed next to it, it is.
+  if (guess.material && (line || guess.colorName)) guess.matchedBy = 'name'
 
   return guess
 }
@@ -147,15 +142,21 @@ function stripUnder(src: HTMLCanvasElement, box: BarcodeHit['box'], scale = 3): 
   return out
 }
 
-function grayscale(src: HTMLCanvasElement): HTMLCanvasElement {
+/** Grey, contrasted copy turned `deg` degrees clockwise (0/90/180/270). */
+function upright(src: HTMLCanvasElement, deg: number): HTMLCanvasElement {
+  const side = deg % 180 !== 0
   const c = document.createElement('canvas')
-  c.width = src.width
-  c.height = src.height
+  c.width = side ? src.height : src.width
+  c.height = side ? src.width : src.height
   const ctx = c.getContext('2d')!
   ctx.filter = 'grayscale(1) contrast(1.3)'
-  ctx.drawImage(src, 0, 0)
+  ctx.translate(c.width / 2, c.height / 2)
+  ctx.rotate((deg * Math.PI) / 180)
+  ctx.drawImage(src, -src.width / 2, -src.height / 2)
   return c
 }
+
+const exact = (g: LabelGuess) => g.matchedBy === 'sku' || g.matchedBy === 'code'
 
 export interface ScanResult {
   guess: LabelGuess
@@ -166,7 +167,7 @@ export interface ScanResult {
  * Everything a photo of a spool or box can tell, on-device:
  * 1. barcode (and our own spool QR) with zxing-wasm;
  * 2. the SKU line under the barcode, read precisely as one line of text;
- * 3. otherwise OCR of the whole photo (sparse text) → 5-digit colour code or names.
+ * 3. otherwise OCR of the whole photo (sparse text), turned upright → 5-digit colour code or names.
  */
 export async function scanPhoto(file: Blob, onProgress?: (p: number) => void): Promise<ScanResult> {
   const canvas = await toCanvas(file)
@@ -184,7 +185,7 @@ export async function scanPhoto(file: Blob, onProgress?: (p: number) => void): P
     langPath: ocrDir.replace(/\/$/, ''),
     gzip: true,
     logger: (m: { status: string; progress: number }) => {
-      if (m.status === 'recognizing text') onProgress?.(0.1 + (stage === 0 ? 0.3 : 0.6) * m.progress + (stage === 0 ? 0 : 0.3))
+      if (m.status === 'recognizing text') onProgress?.(Math.min(0.99, 0.1 + 0.18 * (stage + m.progress)))
     },
   })
   try {
@@ -204,11 +205,25 @@ export async function scanPhoto(file: Blob, onProgress?: (p: number) => void): P
         if (hit.matchedBy === 'sku') return { guess: { ...hit, rawText: text.trim() }, barcode }
       }
     }
+    // Labels are often photographed sideways (the label runs along the box). Tesseract reads only upright text,
+    // so try the likely turns: as the barcode is turned, upright, then sideways both ways, then upside down.
     stage = 1
     await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, tessedit_char_whitelist: '' })
-    const full = (await worker.recognize(grayscale(canvas))).data.text
-    const guess = parseLabel([stripText, full].join('\n'))
-    return { guess, barcode }
+    const turns = [0, 270, 90, 180]
+    if (barcode?.orientation) turns.unshift((360 - (((barcode.orientation % 360) + 360) % 360)) % 360)
+    const tried = new Set<number>()
+    let best: LabelGuess = parseLabel(stripText)
+    for (const deg of turns) {
+      if (tried.has(deg)) continue
+      tried.add(deg)
+      const full = (await worker.recognize(upright(canvas, deg))).data.text
+      const guess = parseLabel([stripText, full].join('\n'))
+      if (exact(guess)) return { guess, barcode }
+      if (guess.matchedBy && !best.matchedBy) best = guess
+      if (!best.matchedBy && full.trim().length > best.rawText.trim().length) best = guess
+      stage = Math.min(stage + 1, 4)
+    }
+    return { guess: best, barcode }
   } finally {
     await worker.terminate()
   }

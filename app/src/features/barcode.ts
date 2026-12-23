@@ -10,6 +10,8 @@ export interface Point {
 export interface BarcodeHit {
   text: string
   format: string
+  /** Rotation of the barcode in the photo, degrees clockwise (text on the label is usually turned the same way). */
+  orientation: number
   /** Corners in the coordinates of the image that was scanned. */
   box: { topLeft: Point; topRight: Point; bottomRight: Point; bottomLeft: Point }
 }
@@ -37,7 +39,7 @@ export async function readBarcode(image: ImageData): Promise<BarcodeHit | null> 
   // Prefer our own QR (opens the spool), then any valid product barcode.
   const ok = found.filter((r) => r.isValid && r.text)
   const pick = ok.find((r) => r.format === 'QRCode') ?? ok[0]
-  return pick ? { text: pick.text, format: pick.format, box: pick.position } : null
+  return pick ? { text: pick.text, format: pick.format, orientation: pick.orientation, box: pick.position } : null
 }
 
 /** Product number (EAN/UPC digits, even when printed as Code 128) from a scan, '' otherwise. */

@@ -45,6 +45,8 @@ interface Editing {
   note?: string
   /** Identified exactly (SKU, colour code or a known barcode), not just guessed by name. */
   exact?: boolean
+  /** Product barcode seen in the photo (even if not yet proven to be this filament's). */
+  ean?: string
   /** "2 / 5" when several photos were opened at once. */
   step?: string
 }
@@ -218,7 +220,9 @@ export default function App() {
         colorName: fromTwin?.name ?? g.colorName ?? '',
         colorCode: fromTwin?.code ?? g.colorCode ?? '',
         hex: fromTwin?.hex ?? g.hex ?? '#9aa0a6',
-        barcode: ean,
+        // Only a barcode proven to belong to this filament (SKU under it, or already known) is remembered:
+        // a neighbouring box's barcode may be in the same photo.
+        barcode: g.matchedBy === 'sku' || fromTwin ? ean : '',
         ...(g.refill !== undefined ? { refill: g.refill } : {}),
         ...(g.netWeight ? { netWeight: g.netWeight, remaining: g.netWeight } : {}),
       })
@@ -227,6 +231,7 @@ export default function App() {
         spool,
         isNew: true,
         exact: how === 'sku' || how === 'code' || how === 'barcode',
+        ean,
         ocrText: [hit ? `${hit.format}: ${hit.text}` : '', g.rawText.trim()].filter(Boolean).join('\n\n'),
         note:
           how === 'sku' ? t('Розпізнано за артикулом — перевір і збережи')
@@ -257,12 +262,12 @@ export default function App() {
       setOcr(null)
     }
     // Photos of the same box (same barcode): one exact match identifies the others too.
-    const exact = new Map(found.filter((e) => e.exact && e.spool.barcode).map((e) => [e.spool.barcode, e.spool]))
+    const exact = new Map(found.filter((e) => e.spool.barcode).map((e) => [e.spool.barcode, e.spool]))
     for (const e of found) {
-      const best = !e.exact && e.isNew ? exact.get(e.spool.barcode) : undefined
+      const best = !e.exact && e.isNew && e.ean ? exact.get(e.ean) : undefined
       if (!best) continue
       const { brand, material, colorName, colorCode, hex, refill, netWeight, remaining } = best
-      Object.assign(e.spool, { brand, material, colorName, colorCode, hex, refill, netWeight, remaining })
+      Object.assign(e.spool, { brand, material, colorName, colorCode, hex, refill, netWeight, remaining, barcode: e.ean })
       e.exact = true
       e.note = t('Розпізнано за штрихкодом — перевір і збережи')
     }

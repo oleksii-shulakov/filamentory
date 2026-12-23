@@ -16,6 +16,8 @@ interface Props {
   isNew: boolean
   usage: Record<string, number>
   ocrText?: string
+  /** "2 / 5" while going through several photos. */
+  step?: string
   onSave: (s: Spool) => Promise<void>
   onDelete: (s: Spool) => void
   onClose: () => void
@@ -31,7 +33,7 @@ const STATUS: [SpoolStatus, string][] = [
   ['empty', 'Закінчилась'],
 ]
 
-export function SpoolEditor({ initial, isNew, usage, ocrText, onSave, onDelete, onClose, notify }: Props) {
+export function SpoolEditor({ initial, isNew, usage, ocrText, step, onSave, onDelete, onClose, notify }: Props) {
   const [s, setS] = useState<Spool>(initial)
   const [saved, setSaved] = useState(!isNew)
   const [gross, setGross] = useState('')
@@ -158,7 +160,8 @@ export function SpoolEditor({ initial, isNew, usage, ocrText, onSave, onDelete, 
     }
   }
 
-  const title = isNew ? t('Нова котушка') : s.colorName || t('Котушка')
+  const name = isNew ? t('Нова котушка') : s.colorName || t('Котушка')
+  const title = step ? `${name} · ${step}` : name
 
   return (
     <Sheet

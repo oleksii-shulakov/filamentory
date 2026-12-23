@@ -41,6 +41,12 @@ interface Editing {
   spool: Spool
   isNew: boolean
   ocrText?: string
+  /** What recognition found, shown when this spool comes up in the editor. */
+  note?: string
+  /** Identified exactly (SKU, colour code or a known barcode), not just guessed by name. */
+  exact?: boolean
+  /** "2 / 5" when several photos were opened at once. */
+  step?: string
 }
 
 export default function App() {
@@ -52,14 +58,17 @@ export default function App() {
   const [lowOnly, setLowOnly] = useState(false)
   const [showEmpty, setShowEmpty] = useState(false)
   const [sort, setSort] = useState<Sort>('location')
-  const [editing, setEditing] = useState<Editing | null>(null)
+  // Editors to show one after another (several photos at once); the first one is open.
+  const [queue, setQueue] = useState<Editing[]>([])
+  const editing = queue[0] ?? null
   const [settings, setSettings] = useState(false)
   const [toast, setToast] = useState<{ msg: string; undo?: () => void } | null>(null)
-  const [ocr, setOcr] = useState<number | null>(null)
+  const [ocr, setOcr] = useState<{ p: number; i: number; n: number } | null>(null)
   const [nfc, setNfc] = useState<NfcMode>(null)
   const [nfcScan, setNfcScan] = useState<null | 'wait' | TagRead>(null)
   const nfcAbort = useRef<AbortController | null>(null)
   const photo = useRef<HTMLInputElement>(null)
+  const gallery = useRef<HTMLInputElement>(null)
   const pendingId = useRef<string | null>(null)
   const toastTimer = useRef<number>(0)
   const syncTimer = useRef<number>(0)
@@ -69,6 +78,15 @@ export default function App() {
     setToast({ msg, undo })
     toastTimer.current = window.setTimeout(() => setToast(null), undo ? 6000 : 3000)
   }, [])
+  /** Open one editor; null closes the current one and moves to the next photo, if any. */
+  const setEditing = (e: Editing | null) => {
+    if (e) return setQueue([e])
+    const next = queue[1]
+    setQueue((q) => q.slice(1))
+    if (next) say(next)
+  }
+  /** Tell what recognition found for the photo now on screen. */
+  const say = (e: Editing) => e.note && notify(e.step ? `${e.step} · ${e.note}` : e.note)
 
   // Background sync shortly after changes, only when a server is configured.
   const syncSoon = useCallback(() => {
@@ -116,7 +134,7 @@ export default function App() {
     if (!id || !spools) return
     pendingId.current = null
     const found = spools.find((s) => s.id === id)
-    if (found) setEditing({ spool: found, isNew: false })
+    if (found) setQueue([{ spool: found, isNew: false }])
     else notify(t('Котушку з цієї мітки не знайдено на цьому пристрої'))
     history.replaceState(null, '', location_path())
   }, [spools, tick, notify])
@@ -178,19 +196,16 @@ export default function App() {
     notify(t('«{name}» видалено', { name: s.colorName || s.material }), () => restore(s.id).then(syncSoon))
   }
 
-  async function onPhoto(file: File) {
-    setOcr(0)
+  /** One photo → an editor entry (a recognised new spool, or an existing one by its own QR code). */
+  async function recognise(file: File, onProgress: (p: number) => void): Promise<Editing> {
     try {
       // Barcode first, then the SKU line under it, then the whole photo as text.
-      const { barcode: hit, guess: g } = await scanPhoto(file, (p) => setOcr(p))
+      const { barcode: hit, guess: g } = await scanPhoto(file, onProgress)
 
       // Our own spool QR code: open that spool.
       const linked = parseSpoolId(hit?.text)
       const own = linked ? all.find((s) => s.id === linked) : undefined
-      if (own) {
-        setEditing({ spool: own, isNew: false })
-        return
-      }
+      if (own) return { spool: own, isNew: false }
 
       // A box barcode seen before on another spool identifies the filament even when the text is unreadable.
       const ean = productCode(hit)
@@ -208,21 +223,55 @@ export default function App() {
         ...(g.netWeight ? { netWeight: g.netWeight, remaining: g.netWeight } : {}),
       })
       const how = fromTwin ? 'barcode' : g.matchedBy
-      setEditing({ spool, isNew: true, ocrText: [hit ? `${hit.format}: ${hit.text}` : '', g.rawText.trim()].filter(Boolean).join('\n\n') })
-      notify(
-        how === 'sku' ? t('Розпізнано за артикулом — перевір і збережи')
-        : how === 'barcode' ? t('Розпізнано за штрихкодом — перевір і збережи')
-        : how === 'code' ? t('Розпізнано за кодом кольору — перевір і збережи')
-        : how === 'name' ? t('Розпізнано за назвою — перевір колір і збережи')
-        : t('Не вдалося розпізнати — заповни вручну'),
-      )
+      return {
+        spool,
+        isNew: true,
+        exact: how === 'sku' || how === 'code' || how === 'barcode',
+        ocrText: [hit ? `${hit.format}: ${hit.text}` : '', g.rawText.trim()].filter(Boolean).join('\n\n'),
+        note:
+          how === 'sku' ? t('Розпізнано за артикулом — перевір і збережи')
+          : how === 'barcode' ? t('Розпізнано за штрихкодом — перевір і збережи')
+          : how === 'code' ? t('Розпізнано за кодом кольору — перевір і збережи')
+          : how === 'name' ? t('Розпізнано за назвою — перевір колір і збережи')
+          : t('Не вдалося розпізнати — заповни вручну'),
+      }
     } catch (e) {
-      notify(t('Помилка розпізнавання: ') + (e as Error).message)
-      setEditing({ spool: blankSpool(), isNew: true })
+      return { spool: blankSpool(), isNew: true, note: t('Помилка розпізнавання: ') + (e as Error).message }
+    }
+  }
+
+  /** One or many photos (camera or photo library): recognise all, then review them one by one. */
+  async function onPhotos(files: File[]) {
+    if (!files.length) return
+    const n = files.length
+    const found: Editing[] = []
+    try {
+      for (let i = 0; i < n; i++) {
+        setOcr({ p: 0, i, n })
+        const e = await recognise(files[i], (p) => setOcr({ p, i, n }))
+        // The same spool twice (own QR on several photos) is shown once.
+        if (!e.isNew && found.some((f) => f.spool.id === e.spool.id)) continue
+        found.push(e)
+      }
     } finally {
       setOcr(null)
     }
+    // Photos of the same box (same barcode): one exact match identifies the others too.
+    const exact = new Map(found.filter((e) => e.exact && e.spool.barcode).map((e) => [e.spool.barcode, e.spool]))
+    for (const e of found) {
+      const best = !e.exact && e.isNew ? exact.get(e.spool.barcode) : undefined
+      if (!best) continue
+      const { brand, material, colorName, colorCode, hex, refill, netWeight, remaining } = best
+      Object.assign(e.spool, { brand, material, colorName, colorCode, hex, refill, netWeight, remaining })
+      e.exact = true
+      e.note = t('Розпізнано за штрихкодом — перевір і збережи')
+    }
+    const m = found.length
+    const list = found.map((e, i) => (m > 1 ? { ...e, step: `${i + 1} / ${m}` } : e))
+    setQueue(list)
+    if (list[0]) say(list[0])
   }
+
 
   async function startNfc() {
     nfcAbort.current?.abort()
@@ -327,13 +376,20 @@ export default function App() {
       </main>
 
       <nav className="actions">
-        <button className="primary" onClick={() => photo.current?.click()}>{t('Фото етикетки')}</button>
+        <button className="primary" onClick={() => photo.current?.click()} aria-label={t('Сфотографувати етикетку')}>{t('Камера')}</button>
+        <button onClick={() => gallery.current?.click()} aria-label={t('Вибрати фото з альбому')}>{t('Альбом')}</button>
         {nfc && <button onClick={startNfc}>NFC</button>}
         <button onClick={() => setEditing({ spool: blankSpool(), isNew: true })} aria-label={t('Додати вручну')}>{t('+ Вручну')}</button>
         <input ref={photo} type="file" accept="image/*" capture="environment" hidden onChange={(e) => {
-          const f = e.target.files?.[0]
+          const files = [...(e.target.files ?? [])]
           e.target.value = ''
-          if (f) onPhoto(f)
+          onPhotos(files)
+        }} />
+        {/* No `capture`: opens the photo library; several photos can be picked at once. */}
+        <input ref={gallery} type="file" accept="image/*" multiple hidden onChange={(e) => {
+          const files = [...(e.target.files ?? [])]
+          e.target.value = ''
+          onPhotos(files)
         }} />
       </nav>
 
@@ -341,7 +397,8 @@ export default function App() {
         <div className="overlay">
           <div className="busy">
             <span className="pulse" />
-            <p>{t('Читаю етикетку… {p}%', { p: Math.round(ocr * 100) })}</p>
+            {ocr.n > 1 && <p className="muted small">{t('Фото {i} з {n}', { i: ocr.i + 1, n: ocr.n })}</p>}
+            <p>{t('Читаю етикетку… {p}%', { p: Math.round(ocr.p * 100) })}</p>
             <p className="muted small">{t('Перший раз завантажується модуль розпізнавання.')}</p>
           </div>
         </div>
@@ -376,6 +433,7 @@ export default function App() {
           initial={editing.spool}
           isNew={editing.isNew}
           ocrText={editing.ocrText}
+          step={editing.step}
           usage={usage}
           onSave={onSave}
           onDelete={onDelete}

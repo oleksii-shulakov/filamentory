@@ -20,12 +20,15 @@ const digitsOnly = (s: string) => s.toUpperCase().replace(/[OQD]/g, '0').replace
 
 /**
  * Box SKU, e.g. "SKU: A15-B0-1.75-1000-SPL": material A15 (Bambu id GFA15), colour B0, Ø1.75, 1000 g,
- * SPL = with spool / REF = refill. Tolerates OCR noise: spaces, wrong dashes, O↔0, I↔1.
+ * SPL = with spool / REF = refill. Tolerates OCR noise: spaces, wrong dashes, O↔0, I↔1, B↔8.
  */
+/** OCR often reads letters as look-alike digits (B→8, S→5…); undo that where a letter must be. */
+const letterOnly = (c: string) => ({ '8': 'B', '5': 'S', '0': 'O', '1': 'I', '2': 'Z', '6': 'G', '4': 'A' })[c] ?? c.toUpperCase()
+
 export function parseSku(text: string): Pick<LabelGuess, 'sku' | 'netWeight' | 'refill'> | null {
-  const re = /([A-Z])\s?([0-9OQDILS|]{2})\s?[-–—_.]\s?([A-Z])\s?([0-9OQDIL|])\s?[-–—_.]\s?1\s?[.,]\s?75(?:\s?[-–—_.]\s?([0-9OQDILS|]{3,4}))?(?:\s?[-–—_.]\s?(SPL|REF|SP|RE))?/gi
+  const re = /([A-Z0-9])\s?([0-9OQDILS|]{2})\s?[-–—_.]\s?([A-Z0-9])\s?([0-9OQDIL|])\s?[-–—_.]\s?1\s?[.,]\s?75(?:\s?[-–—_.]\s?([0-9OQDILS|]{3,4}))?(?:\s?[-–—_.]\s?(SPL|REF|SP|RE))?/gi
   for (const m of text.matchAll(re)) {
-    const sku = `${m[1].toUpperCase()}${digitsOnly(m[2])}-${m[3].toUpperCase()}${digitsOnly(m[4])}`
+    const sku = `${letterOnly(m[1])}${digitsOnly(m[2])}-${letterOnly(m[3])}${digitsOnly(m[4])}`
     if (!colorBySku(sku)) continue
     const out: Pick<LabelGuess, 'sku' | 'netWeight' | 'refill'> = { sku }
     const w = m[5] ? parseInt(digitsOnly(m[5]), 10) : NaN
@@ -191,9 +194,15 @@ export async function scanPhoto(file: Blob, onProgress?: (p: number) => void): P
         tessedit_pageseg_mode: PSM.SINGLE_LINE,
         tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.,: ',
       })
-      stripText = (await worker.recognize(stripUnder(canvas, barcode.box))).data.text
-      const hit = parseLabel(stripText)
-      if (hit.matchedBy === 'sku') return { guess: { ...hit, rawText: stripText.trim() }, barcode }
+      // The barcode's corners may come back turned around (photo upside down / sideways), so try both sides.
+      const b = barcode.box
+      const turned = { topLeft: b.bottomRight, topRight: b.bottomLeft, bottomRight: b.topLeft, bottomLeft: b.topRight }
+      for (const box of [b, turned]) {
+        const text = (await worker.recognize(stripUnder(canvas, box))).data.text
+        stripText = [stripText, text].filter(Boolean).join('\n')
+        const hit = parseLabel(text)
+        if (hit.matchedBy === 'sku') return { guess: { ...hit, rawText: text.trim() }, barcode }
+      }
     }
     stage = 1
     await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, tessedit_char_whitelist: '' })

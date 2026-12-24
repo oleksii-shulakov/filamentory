@@ -89,6 +89,14 @@ button.on-dark { color: var(--band-ink); }
 }
 .card .disk { margin-bottom: 6px; }
 .card.gone { opacity: 0.55; }
+.card { -webkit-touch-callout: none; user-select: none; }
+.card.sel { outline: 3px solid var(--accent); outline-offset: -3px; }
+.card .tick {
+  position: absolute; top: 8px; left: 8px; width: 24px; height: 24px; border-radius: 50%;
+  border: 2px solid var(--line); background: var(--panel); color: var(--accent-ink);
+  display: grid; place-items: center; font-size: 14px; font-weight: 700;
+}
+.card.sel .tick { background: var(--accent); border-color: var(--accent); }
 .c-name { font-weight: 700; line-height: 1.2; }
 .c-mat { font-size: 13px; color: var(--muted); }
 .c-left { font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 600; }
@@ -114,7 +122,7 @@ button.on-dark { color: var(--band-ink); }
   background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px);
   border-top: 1px solid var(--line);
 }
-.actions button { flex: 1 1 0; max-width: 240px; min-height: 50px; }
+.actions button { flex: 1 1 0; max-width: 240px; min-height: 50px; white-space: nowrap; padding-inline: 8px; }
 
 /* sheets */
 .overlay {

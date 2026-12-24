@@ -64,6 +64,10 @@ export default function App() {
   // Editors to show one after another (several photos at once); the first one is open.
   const [queue, setQueue] = useState<Editing[]>([])
   const [scanning, setScanning] = useState(false)
+  // Selection mode for bulk actions: ids of chosen spools (null = not selecting).
+  const [picked, setPicked] = useState<Set<string> | null>(null)
+  const pressTimer = useRef<number>(0)
+  const longPressed = useRef(false)
   const editing = queue[0] ?? null
   const [settings, setSettings] = useState(false)
   const [toast, setToast] = useState<{ msg: string; undo?: () => void } | null>(null)
@@ -299,6 +303,36 @@ export default function App() {
     }
   }
 
+  function togglePick(id: string) {
+    setPicked((cur) => {
+      const next = new Set(cur ?? [])
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  /** Long press on a card starts selecting, with that card chosen. */
+  function pressStart(id: string) {
+    longPressed.current = false
+    clearTimeout(pressTimer.current)
+    pressTimer.current = window.setTimeout(() => {
+      longPressed.current = true
+      navigator.vibrate?.(30)
+      setPicked((cur) => new Set([...(cur ?? []), id]))
+    }, 500)
+  }
+  const pressEnd = () => clearTimeout(pressTimer.current)
+
+  async function deletePicked() {
+    const ids = [...(picked ?? [])]
+    if (!ids.length) return
+    await Promise.all(ids.map((id) => softDelete(id)))
+    syncSoon()
+    setPicked(null)
+    notify(t('Видалено котушок: {n}', { n: ids.length }), () => Promise.all(ids.map((id) => restore(id))).then(syncSoon))
+  }
+
   function closeNfc() {
     nfcAbort.current?.abort()
     setNfcScan(null)
@@ -343,6 +377,11 @@ export default function App() {
           </select>
           <label className="toggle"><input id="f-low" type="checkbox" checked={lowOnly} onChange={(e) => setLowOnly(e.target.checked)} /> {t('Мало')}</label>
           <label className="toggle"><input id="f-empty" type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} /> {t('Порожні')}</label>
+          {visible.length > 0 && (
+            <button className={'chip' + (picked ? ' on' : '')} onClick={() => setPicked(picked ? null : new Set())}>
+              {picked ? t('Готово') : t('Вибрати')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -365,7 +404,22 @@ export default function App() {
                 {g.items.map((s) => {
                   const p = percent(s)
                   return (
-                    <button key={s.id} className={'card' + (s.status === 'empty' ? ' gone' : '')} onClick={() => setEditing({ spool: s, isNew: false })}>
+                    <button
+                      key={s.id}
+                      className={'card' + (s.status === 'empty' ? ' gone' : '') + (picked?.has(s.id) ? ' sel' : '')}
+                      aria-pressed={picked ? picked.has(s.id) : undefined}
+                      onPointerDown={() => pressStart(s.id)}
+                      onPointerUp={pressEnd}
+                      onPointerLeave={pressEnd}
+                      onPointerCancel={pressEnd}
+                      onContextMenu={(e) => picked !== null || longPressed.current ? e.preventDefault() : undefined}
+                      onClick={() => {
+                        if (longPressed.current) return void (longPressed.current = false)
+                        if (picked) togglePick(s.id)
+                        else setEditing({ spool: s, isNew: false })
+                      }}
+                    >
+                      {picked && <span className="tick" aria-hidden>{picked.has(s.id) ? '✓' : ''}</span>}
                       <SpoolDisk hex={s.hex} pct={p} />
                       <span className="c-name">{s.colorName || t('Без назви')}</span>
                       <span className="c-mat">{s.material}{s.brand && s.brand !== 'Bambu Lab' ? ' · ' + s.brand : ''}{s.colorCode ? ' · ' + s.colorCode : ''}</span>
@@ -381,6 +435,17 @@ export default function App() {
         )}
       </main>
 
+      {picked ? (
+        <nav className="actions">
+          <button onClick={() => setPicked(null)}>{t('Скасувати')}</button>
+          <button onClick={() => setPicked(picked.size === visible.length ? new Set() : new Set(visible.map((x) => x.id)))}>
+            {picked.size === visible.length ? t('Зняти всі') : t('Усі ({n})', { n: visible.length })}
+          </button>
+          <button className="danger" disabled={!picked.size} onClick={deletePicked}>
+            {t('Видалити')} {picked.size || ''}
+          </button>
+        </nav>
+      ) : (
       <nav className="actions">
         <button className="primary" onClick={() => setScanning(true)} aria-label={t('Сканувати коробки камерою наживо')}>{t('Сканер')}</button>
         <button onClick={() => gallery.current?.click()} aria-label={t('Сфотографувати або вибрати фото з альбому')}>{t('Фото')}</button>
@@ -393,6 +458,7 @@ export default function App() {
           onPhotos(files)
         }} />
       </nav>
+      )}
 
       {ocr !== null && (
         <div className="overlay">

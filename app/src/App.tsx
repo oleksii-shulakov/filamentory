@@ -458,10 +458,9 @@ export default function App() {
         </nav>
       ) : (
       <nav className="actions">
-        <button className="primary" onClick={() => setScanning(true)} aria-label={t('Сканувати коробки камерою наживо')}>{t('Сканер')}</button>
-        <button onClick={() => gallery.current?.click()} aria-label={t('Сфотографувати або вибрати фото з альбому')}>{t('Фото')}</button>
+        <button className="primary" onClick={() => gallery.current?.click()} aria-label={t('Сфотографувати або вибрати фото з альбому')}>{t('Скан')}</button>
         {nfc && <button onClick={startNfc}>NFC</button>}
-        <button onClick={() => setEditing({ spool: blankSpool(), isNew: true })} aria-label={t('Додати вручну')}>{t('+ Вручну')}</button>
+        <button onClick={() => setEditing({ spool: blankSpool(), isNew: true })} aria-label={t('Додати вручну')}>{t('Вручну')}</button>
         {/* No `capture`: the phone offers camera or photo library; several photos can be picked at once. */}
         <input ref={gallery} type="file" accept="image/*" multiple hidden onChange={(e) => {
           const files = [...(e.target.files ?? [])]

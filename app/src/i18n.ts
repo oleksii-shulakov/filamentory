@@ -98,6 +98,8 @@ const EN: Record<string, string> = {
   'нова': 'new',
   'Фото етикетки': 'Scan label',
   'Камера': 'Camera',
+  'Скан': 'Scan',
+  'Вручну': 'Manual',
   'Код кольору прочитано, але матеріал на етикетці не підтвердився. Перевір філамент.': 'Colour code read, but the material on the label did not match. Check the filament.',
   'Розпізнано лише за назвою, без коду. Перевір матеріал і колір.': 'Recognised by name only, no code. Check material and colour.',
   'Етикетку не розпізнано. Заповни дані вручну.': 'Label not recognised. Fill in the details.',

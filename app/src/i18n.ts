@@ -98,6 +98,7 @@ const EN: Record<string, string> = {
   'нова': 'new',
   'Фото етикетки': 'Scan label',
   'Камера': 'Camera',
+  'версія від': 'version of',
   'Альбом': 'Photos',
   'Сфотографувати етикетку': 'Take a photo of the label',
   'Вибрати фото з альбому': 'Pick photos from the library',

@@ -5,10 +5,13 @@ import { VitePWA } from 'vite-plugin-pwa'
 // Relative base so the same build works on any web host and inside the Capacitor WebView.
 export default defineConfig({
   base: './',
+  // Shown in Settings, so it is easy to tell which version a phone is running.
+  define: { __BUILD__: JSON.stringify(new Date().toISOString().slice(0, 16).replace('T', ' ')) },
   plugins: [
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      injectRegister: false, // registered in main.tsx: checks for updates on every return to the app
       includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png'],
       manifest: {
         name: 'Filamentory',

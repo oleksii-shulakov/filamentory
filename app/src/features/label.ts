@@ -156,6 +156,12 @@ function upright(src: HTMLCanvasElement, deg: number): HTMLCanvasElement {
   return c
 }
 
+/** iPhone Safari has a small budget for all canvases together and frees them late: give the memory back now. */
+function release(c: HTMLCanvasElement) {
+  c.width = 0
+  c.height = 0
+}
+
 const exact = (g: LabelGuess) => g.matchedBy === 'sku' || g.matchedBy === 'code'
 
 export interface ScanResult {
@@ -174,7 +180,10 @@ export async function scanPhoto(file: Blob, onProgress?: (p: number) => void): P
   const image = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
   const barcode = await readBarcode(image).catch(() => null)
   onProgress?.(0.1)
-  if (barcode?.format === 'QRCode') return { guess: { rawText: '' }, barcode }
+  if (barcode?.format === 'QRCode') {
+    release(canvas)
+    return { guess: { rawText: '' }, barcode }
+  }
 
   const { createWorker, PSM } = await import('tesseract.js')
   const ocrDir = new URL('ocr/', document.baseURI).href // bundled by scripts/copy-ocr.mjs → works offline
@@ -199,7 +208,9 @@ export async function scanPhoto(file: Blob, onProgress?: (p: number) => void): P
       const b = barcode.box
       const turned = { topLeft: b.bottomRight, topRight: b.bottomLeft, bottomRight: b.topLeft, bottomLeft: b.topRight }
       for (const box of [b, turned]) {
-        const text = (await worker.recognize(stripUnder(canvas, box))).data.text
+        const strip = stripUnder(canvas, box)
+        const text = (await worker.recognize(strip)).data.text
+        release(strip)
         stripText = [stripText, text].filter(Boolean).join('\n')
         const hit = parseLabel(text)
         if (hit.matchedBy === 'sku') return { guess: { ...hit, rawText: text.trim() }, barcode }
@@ -216,7 +227,9 @@ export async function scanPhoto(file: Blob, onProgress?: (p: number) => void): P
     for (const deg of turns) {
       if (tried.has(deg)) continue
       tried.add(deg)
-      const full = (await worker.recognize(upright(canvas, deg))).data.text
+      const turned = upright(canvas, deg)
+      const full = (await worker.recognize(turned)).data.text
+      release(turned)
       const guess = parseLabel([stripText, full].join('\n'))
       if (exact(guess)) return { guess, barcode }
       if (guess.matchedBy && !best.matchedBy) best = guess
@@ -225,6 +238,7 @@ export async function scanPhoto(file: Blob, onProgress?: (p: number) => void): P
     }
     return { guess: best, barcode }
   } finally {
+    release(canvas)
     await worker.terminate()
   }
 }

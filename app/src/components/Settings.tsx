@@ -169,6 +169,7 @@ export function Settings({ onClose, notify }: { onClose: () => void; notify: (m:
           <input ref={file} type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files?.[0] && doImport(e.target.files[0])} />
         </div>
       </section>
+      <p className="muted small">Filamentory · {t('версія від')} {__BUILD__}</p>
       </>}
     </Sheet>
   )

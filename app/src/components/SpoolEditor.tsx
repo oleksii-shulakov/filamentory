@@ -18,6 +18,8 @@ interface Props {
   ocrText?: string
   /** "2 / 5" while going through several photos. */
   step?: string
+  /** Recognition was not sure: a warning on top until the person picks the filament themselves. */
+  check?: string
   onSave: (s: Spool) => Promise<void>
   onDelete: (s: Spool) => void
   onClose: () => void
@@ -33,7 +35,8 @@ const STATUS: [SpoolStatus, string][] = [
   ['empty', 'Закінчилась'],
 ]
 
-export function SpoolEditor({ initial, isNew, usage, ocrText, step, onSave, onDelete, onClose, notify }: Props) {
+export function SpoolEditor({ initial, isNew, usage, ocrText, step, check, onSave, onDelete, onClose, notify }: Props) {
+  const [checkMsg, setCheckMsg] = useState(check)
   const [s, setS] = useState<Spool>(initial)
   const [saved, setSaved] = useState(!isNew)
   const [gross, setGross] = useState('')
@@ -180,6 +183,11 @@ export function SpoolEditor({ initial, isNew, usage, ocrText, step, onSave, onDe
         </>
       }
     >
+      {checkMsg && (
+        <p className="verify" role="alert">
+          <span aria-hidden>⚠︎</span> {checkMsg}
+        </p>
+      )}
       <div className="field">
         <span>{t('Філамент')}</span>
         <FilamentPicker
@@ -188,6 +196,7 @@ export function SpoolEditor({ initial, isNew, usage, ocrText, step, onSave, onDe
           colorCode={s.colorCode}
           hex={s.hex}
           onPick={(c) => {
+            setCheckMsg(undefined) // the person chose it themselves
             hexTouched.current = false
             setS((p) => ({ ...p, brand: 'Bambu Lab', material: c.line, colorName: c.name, colorCode: c.code, hex: c.hex }))
           }}

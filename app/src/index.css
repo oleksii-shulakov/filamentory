@@ -252,3 +252,25 @@ input:disabled, select:disabled { opacity: 0.65; cursor: not-allowed; }
 .scan-list button { min-width: 36px; min-height: 36px; font-size: 18px; padding: 0; }
 .scan-actions { display: flex; gap: 8px; align-items: end; }
 .scan-actions .primary { min-height: 44px; }
+
+/* Recognition progress: two rings around the pulsing dot */
+.rings { position: relative; display: grid; place-items: center; margin-bottom: 8px; }
+.rings svg { position: absolute; inset: 0; }
+.ring-track { fill: none; stroke: var(--track); stroke-width: 8; }
+.ring-bar { fill: none; stroke-width: 8; stroke-linecap: round; transition: stroke-dashoffset .35s ease-out; }
+.ring-bar.total { stroke: var(--accent); }
+.ring-bar.photo { stroke: #4c9aff; }
+.legend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center; color: var(--muted); }
+.legend .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.legend .dot.total { background: var(--accent); margin-left: 8px; }
+.legend .dot.photo { background: #4c9aff; }
+@media (prefers-reduced-motion: reduce) { .ring-bar { transition: none; } }
+
+/* Recognition not sure: check before saving */
+.verify {
+  display: flex; gap: 8px; align-items: flex-start; margin: 0 0 12px; padding: 10px 12px;
+  border-radius: 12px; font-weight: 600; line-height: 1.35;
+  background: color-mix(in srgb, var(--warn) 14%, var(--panel)); color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent);
+}
+.verify span { color: var(--warn); font-size: 18px; line-height: 1.1; }

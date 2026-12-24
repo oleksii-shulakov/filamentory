@@ -6,6 +6,7 @@ import { blankSpool, db, percent, restore, saveSpool, softDelete, type Spool } f
 import { colorByCode, loadStoredCatalog } from './data/catalog'
 import { getSyncSettings, syncNow } from './data/sync'
 import { SpoolDisk } from './components/SpoolDisk'
+import { LiveScanner } from './components/LiveScanner'
 import { SpoolEditor } from './components/SpoolEditor'
 import { Settings } from './components/Settings'
 import { Sheet } from './components/Sheet'
@@ -62,6 +63,7 @@ export default function App() {
   const [sort, setSort] = useState<Sort>('location')
   // Editors to show one after another (several photos at once); the first one is open.
   const [queue, setQueue] = useState<Editing[]>([])
+  const [scanning, setScanning] = useState(false)
   const editing = queue[0] ?? null
   const [settings, setSettings] = useState(false)
   const [toast, setToast] = useState<{ msg: string; undo?: () => void } | null>(null)
@@ -69,7 +71,6 @@ export default function App() {
   const [nfc, setNfc] = useState<NfcMode>(null)
   const [nfcScan, setNfcScan] = useState<null | 'wait' | TagRead>(null)
   const nfcAbort = useRef<AbortController | null>(null)
-  const photo = useRef<HTMLInputElement>(null)
   const gallery = useRef<HTMLInputElement>(null)
   const pendingId = useRef<string | null>(null)
   const toastTimer = useRef<number>(0)
@@ -381,16 +382,11 @@ export default function App() {
       </main>
 
       <nav className="actions">
-        <button className="primary" onClick={() => photo.current?.click()} aria-label={t('Сфотографувати етикетку')}>{t('Камера')}</button>
-        <button onClick={() => gallery.current?.click()} aria-label={t('Вибрати фото з альбому')}>{t('Альбом')}</button>
+        <button className="primary" onClick={() => setScanning(true)} aria-label={t('Сканувати коробки камерою наживо')}>{t('Сканер')}</button>
+        <button onClick={() => gallery.current?.click()} aria-label={t('Сфотографувати або вибрати фото з альбому')}>{t('Фото')}</button>
         {nfc && <button onClick={startNfc}>NFC</button>}
         <button onClick={() => setEditing({ spool: blankSpool(), isNew: true })} aria-label={t('Додати вручну')}>{t('+ Вручну')}</button>
-        <input ref={photo} type="file" accept="image/*" capture="environment" hidden onChange={(e) => {
-          const files = [...(e.target.files ?? [])]
-          e.target.value = ''
-          onPhotos(files)
-        }} />
-        {/* No `capture`: opens the photo library; several photos can be picked at once. */}
+        {/* No `capture`: the phone offers camera or photo library; several photos can be picked at once. */}
         <input ref={gallery} type="file" accept="image/*" multiple hidden onChange={(e) => {
           const files = [...(e.target.files ?? [])]
           e.target.value = ''
@@ -432,6 +428,19 @@ export default function App() {
         </Sheet>
       )}
 
+      {scanning && (
+        <LiveScanner
+          usage={usage}
+          notify={notify}
+          onClose={() => setScanning(false)}
+          onOpenSpool={(id) => {
+            setScanning(false)
+            const own = all.find((x) => x.id === id)
+            if (own) setQueue([{ spool: own, isNew: false }])
+            else notify(t('Цієї котушки немає в каталозі'))
+          }}
+        />
+      )}
       {editing && (
         <SpoolEditor
           key={editing.spool.id}

@@ -1,5 +1,6 @@
 import { catalog, colorByCode, colorBySku, materialNames } from '../data/catalog'
 import { readBarcode, type BarcodeHit } from './barcode'
+import { findLabels, type LabelRect } from './labelFinder'
 
 export interface LabelGuess {
   brand?: string
@@ -12,6 +13,8 @@ export interface LabelGuess {
   sku?: string
   /** What identified the filament: box SKU, 5-digit colour code, or names only. */
   matchedBy?: 'sku' | 'code' | 'name'
+  /** A colour code whose material is also printed on the label. */
+  confirmed?: boolean
   rawText: string
 }
 
@@ -79,6 +82,8 @@ export function parseLabel(text: string): LabelGuess {
   const code = codes.find((c) => c.line === line) ?? codes[0]
   if (code) {
     Object.assign(guess, { brand: 'Bambu Lab', material: code.line, colorName: code.name, colorCode: code.code, hex: code.hex, matchedBy: 'code' })
+    // Confirmed: the material printed on the label is this code's material (one misread digit can land on another filament).
+    guess.confirmed = code.line === line
     return guess
   }
 
@@ -157,86 +162,162 @@ function upright(src: HTMLCanvasElement, deg: number): HTMLCanvasElement {
 }
 
 /** iPhone Safari has a small budget for all canvases together and frees them late: give the memory back now. */
-function release(c: HTMLCanvasElement) {
+export function release(c: HTMLCanvasElement) {
   c.width = 0
   c.height = 0
 }
 
-const exact = (g: LabelGuess) => g.matchedBy === 'sku' || g.matchedBy === 'code'
+/** White labels on the photo, found on a small copy. */
+function labelsOn(src: HTMLCanvasElement): LabelRect[] {
+  const k = 400 / Math.max(src.width, src.height)
+  const c = document.createElement('canvas')
+  c.width = Math.round(src.width * k)
+  c.height = Math.round(src.height * k)
+  const ctx = c.getContext('2d', { willReadFrequently: true })!
+  ctx.drawImage(src, 0, 0, c.width, c.height)
+  const found = findLabels(ctx.getImageData(0, 0, c.width, c.height), src.width / c.width, 2)
+  release(c)
+  return found
+}
+
+/**
+ * One label cut out of the photo: straightened so its long side runs left→right (`flip` turns it upside down),
+ * with a margin, and enlarged so the small print is big enough to read.
+ */
+function cutLabel(src: HTMLCanvasElement, r: LabelRect, flip: boolean): HTMLCanvasElement {
+  const long = r.long * 1.12
+  const short = r.short * 1.3
+  const scale = Math.min(3, Math.max(1, 700 / short), 3200 / long)
+  const c = document.createElement('canvas')
+  c.width = Math.round(long * scale)
+  c.height = Math.round(short * scale)
+  const ctx = c.getContext('2d')!
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, c.width, c.height)
+  ctx.filter = 'grayscale(1) contrast(1.3)'
+  ctx.translate(c.width / 2, c.height / 2)
+  ctx.scale(scale, scale)
+  ctx.rotate(-r.angle + (flip ? Math.PI : 0))
+  ctx.translate(-r.cx, -r.cy)
+  ctx.drawImage(src, 0, 0)
+  return c
+}
+
+const exact = (g: LabelGuess) => g.matchedBy === 'sku' || (g.matchedBy === 'code' && !!g.confirmed)
+/** Unconfirmed colour code beats names; names beat nothing. */
+const rank = (g: LabelGuess) => (exact(g) ? 3 : g.matchedBy === 'code' ? 2 : g.matchedBy ? 1 : 0)
 
 export interface ScanResult {
   guess: LabelGuess
   barcode: BarcodeHit | null
 }
 
-/**
- * Everything a photo of a spool or box can tell, on-device:
- * 1. barcode (and our own spool QR) with zxing-wasm;
- * 2. the SKU line under the barcode, read precisely as one line of text;
- * 3. otherwise OCR of the whole photo (sparse text), turned upright → 5-digit colour code or names.
- */
-export async function scanPhoto(file: Blob, onProgress?: (p: number) => void): Promise<ScanResult> {
-  const canvas = await toCanvas(file)
-  const image = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
-  const barcode = await readBarcode(image).catch(() => null)
-  onProgress?.(0.1)
-  if (barcode?.format === 'QRCode') {
-    release(canvas)
-    return { guess: { rawText: '' }, barcode }
-  }
+type Worker = Awaited<ReturnType<typeof import('tesseract.js').createWorker>>
 
-  const { createWorker, PSM } = await import('tesseract.js')
+/** A text reader (Tesseract, bundled → offline). Keep one open while scanning live; close it when done. */
+export async function openReader(onProgress?: (p: number) => void): Promise<Worker> {
+  const { createWorker } = await import('tesseract.js')
   const ocrDir = new URL('ocr/', document.baseURI).href // bundled by scripts/copy-ocr.mjs → works offline
-  let stage = 0
-  const worker = await createWorker('eng', 1, {
+  return createWorker('eng', 1, {
     workerPath: ocrDir + 'worker.min.js',
     corePath: ocrDir,
     langPath: ocrDir.replace(/\/$/, ''),
     gzip: true,
     logger: (m: { status: string; progress: number }) => {
-      if (m.status === 'recognizing text') onProgress?.(Math.min(0.99, 0.1 + 0.18 * (stage + m.progress)))
+      if (m.status === 'recognizing text') onProgress?.(m.progress)
     },
   })
-  try {
-    let stripText = ''
-    if (barcode) {
-      await worker.setParameters({
-        tessedit_pageseg_mode: PSM.SINGLE_LINE,
-        tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.,: ',
-      })
-      // The barcode's corners may come back turned around (photo upside down / sideways), so try both sides.
-      const b = barcode.box
-      const turned = { topLeft: b.bottomRight, topRight: b.bottomLeft, bottomRight: b.topLeft, bottomLeft: b.topRight }
-      for (const box of [b, turned]) {
-        const strip = stripUnder(canvas, box)
-        const text = (await worker.recognize(strip)).data.text
-        release(strip)
-        stripText = [stripText, text].filter(Boolean).join('\n')
-        const hit = parseLabel(text)
-        if (hit.matchedBy === 'sku') return { guess: { ...hit, rawText: text.trim() }, barcode }
-      }
+}
+
+/**
+ * Reads one picture (photo or camera frame), on-device:
+ * 1. barcode (and our own spool QR), unless the caller already has it;
+ * 2. the SKU line under the barcode, read precisely as one line of text;
+ * 3. the white labels, cut out and straightened → 5-digit colour code or names;
+ * 4. with `thorough`, the whole picture turned every way (slow; for photos, not for live frames).
+ */
+export async function readPicture(
+  canvas: HTMLCanvasElement,
+  worker: Worker,
+  opts: { thorough?: boolean; barcode?: BarcodeHit | null; onStage?: (n: number) => void } = {},
+): Promise<ScanResult> {
+  const { PSM } = await import('tesseract.js')
+  let stage = 0
+  const step = () => opts.onStage?.((stage = Math.min(stage + 1, 4)))
+  const barcode =
+    opts.barcode !== undefined
+      ? opts.barcode
+      : await readBarcode(canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)).catch(() => null)
+  if (barcode?.format === 'QRCode') return { guess: { rawText: '' }, barcode }
+
+  let stripText = ''
+  if (barcode) {
+    await worker.setParameters({
+      tessedit_pageseg_mode: PSM.SINGLE_LINE,
+      tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.,: ',
+    })
+    // The barcode's corners may come back turned around (photo upside down / sideways), so try both sides.
+    const b = barcode.box
+    const turned = { topLeft: b.bottomRight, topRight: b.bottomLeft, bottomRight: b.topLeft, bottomLeft: b.topRight }
+    for (const box of [b, turned]) {
+      const strip = stripUnder(canvas, box)
+      const text = (await worker.recognize(strip)).data.text
+      release(strip)
+      stripText = [stripText, text].filter(Boolean).join('\n')
+      const hit = parseLabel(text)
+      if (hit.matchedBy === 'sku') return { guess: { ...hit, rawText: text.trim() }, barcode }
     }
-    // Labels are often photographed sideways (the label runs along the box). Tesseract reads only upright text,
-    // so try the likely turns: as the barcode is turned, upright, then sideways both ways, then upside down.
-    stage = 1
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, tessedit_char_whitelist: '' })
-    const turns = [0, 270, 90, 180]
-    if (barcode?.orientation) turns.unshift((360 - (((barcode.orientation % 360) + 360) % 360)) % 360)
-    const tried = new Set<number>()
-    let best: LabelGuess = parseLabel(stripText)
-    for (const deg of turns) {
-      if (tried.has(deg)) continue
-      tried.add(deg)
-      const turned = upright(canvas, deg)
-      const full = (await worker.recognize(turned)).data.text
-      release(turned)
-      const guess = parseLabel([stripText, full].join('\n'))
+  }
+  step()
+  await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, tessedit_char_whitelist: '' })
+  let best: LabelGuess = parseLabel(stripText)
+  const keep = (guess: LabelGuess, text: string) => {
+    if (rank(guess) > rank(best)) best = guess
+    else if (!best.matchedBy && text.trim().length > best.rawText.trim().length) best = guess
+  }
+
+  // The white labels: cut out, straightened, enlarged. Smaller and sharper than the whole photo,
+  // and the label's long side tells how it is turned, so at most two tries per label.
+  for (const r of labelsOn(canvas)) {
+    for (const flip of [false, true]) {
+      const cut = cutLabel(canvas, r, flip)
+      const text = (await worker.recognize(cut)).data.text
+      release(cut)
+      const guess = parseLabel([stripText, text].join('\n'))
       if (exact(guess)) return { guess, barcode }
-      if (guess.matchedBy && !best.matchedBy) best = guess
-      if (!best.matchedBy && full.trim().length > best.rawText.trim().length) best = guess
-      stage = Math.min(stage + 1, 4)
+      keep(guess, text)
+      step()
     }
-    return { guess: best, barcode }
+  }
+  if (!opts.thorough) return { guess: best, barcode }
+
+  // Labels are often photographed sideways and the label may not stand out (white background):
+  // the whole photo, as the barcode is turned, upright, sideways both ways, upside down.
+  const turns = [0, 270, 90, 180]
+  if (barcode?.orientation) turns.unshift((360 - (((barcode.orientation % 360) + 360) % 360)) % 360)
+  const tried = new Set<number>()
+  for (const deg of turns) {
+    if (tried.has(deg)) continue
+    tried.add(deg)
+    const turned = upright(canvas, deg)
+    const full = (await worker.recognize(turned)).data.text
+    release(turned)
+    const guess = parseLabel([stripText, full].join('\n'))
+    if (exact(guess)) return { guess, barcode }
+    keep(guess, full)
+    step()
+  }
+  return { guess: best, barcode }
+}
+
+/** A photo (camera or library): everything `readPicture` can find, trying hard. */
+export async function scanPhoto(file: Blob, onProgress?: (p: number) => void): Promise<ScanResult> {
+  const canvas = await toCanvas(file)
+  let stage = 0
+  const worker = await openReader((p) => onProgress?.(Math.min(0.99, 0.1 + 0.18 * (stage + p))))
+  try {
+    onProgress?.(0.1)
+    return await readPicture(canvas, worker, { thorough: true, onStage: (n) => (stage = n) })
   } finally {
     release(canvas)
     await worker.terminate()

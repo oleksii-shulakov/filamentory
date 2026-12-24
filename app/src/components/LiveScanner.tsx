@@ -21,6 +21,8 @@ interface Props {
   /** Our own QR code seen: open that spool. */
   onOpenSpool: (id: string) => void
   onClose: () => void
+  /** Pick photos from the library (or take one) instead of scanning live. */
+  onPickPhotos: () => void
 }
 
 /** The same box stays in view for a while: count it again only after it was out of sight this long. */
@@ -31,7 +33,7 @@ const AGAIN_MS = 4000
  * each recognised box beeps and lands in the list; save them all at once.
  * Everything runs on the phone: barcode reader + text reader on camera frames.
  */
-export function LiveScanner({ usage, notify, onOpenSpool, onClose }: Props) {
+export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos }: Props) {
   const video = useRef<HTMLVideoElement>(null)
   const [items, setItems] = useState<Found[]>([])
   const [status, setStatus] = useState(t('Запускаю камеру…'))
@@ -205,6 +207,12 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose }: Props) {
       <header className="scan-top">
         <button className="ghost" onClick={onClose} aria-label={t('Закрити')}>✕</button>
         <span className="scan-status" role="status">{status}</span>
+        {/* Hidden once boxes are scanned: switching to photos would drop the unsaved list. */}
+        {items.length === 0 && (
+          <button className="ghost scan-photos" onClick={onPickPhotos} aria-label={t('Вибрати фото з альбому')}>
+            🖼 {t('Фото')}
+          </button>
+        )}
         {torch !== null && (
           <button className={torch ? 'primary' : 'ghost'} onClick={toggleTorch} aria-label={t('Ліхтарик')}>
             🔦

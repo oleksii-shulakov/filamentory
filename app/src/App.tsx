@@ -8,6 +8,7 @@ import { getSyncSettings, syncNow } from './data/sync'
 import { SpoolDisk } from './components/SpoolDisk'
 import { LiveScanner } from './components/LiveScanner'
 import { SpoolEditor } from './components/SpoolEditor'
+import { ProgressRings } from './components/ProgressRings'
 import { Settings } from './components/Settings'
 import { Sheet } from './components/Sheet'
 import { scanPhoto } from './features/label'
@@ -50,6 +51,8 @@ interface Editing {
   ean?: string
   /** "2 / 5" when several photos were opened at once. */
   step?: string
+  /** Recognition was not sure: shown on top of the editor until the person checks the filament. */
+  check?: string
 }
 
 export default function App() {
@@ -93,7 +96,8 @@ export default function App() {
     if (next) say(next)
   }
   /** Tell what recognition found for the photo now on screen. */
-  const say = (e: Editing) => e.note && notify(e.step ? `${e.step} · ${e.note}` : e.note)
+  // Unsure results get a warning inside the editor instead of a passing toast.
+  const say = (e: Editing) => e.note && !e.check && notify(e.step ? `${e.step} · ${e.note}` : e.note)
 
   // Background sync shortly after changes, only when a server is configured.
   const syncSoon = useCallback(() => {
@@ -235,7 +239,12 @@ export default function App() {
       return {
         spool,
         isNew: true,
-        exact: how === 'sku' || how === 'code' || how === 'barcode',
+        exact: how === 'sku' || how === 'barcode' || (how === 'code' && !!g.confirmed),
+        check:
+          how === 'sku' || how === 'barcode' || (how === 'code' && g.confirmed) ? undefined
+          : how === 'code' ? t('Код кольору прочитано, але матеріал на етикетці не підтвердився. Перевір філамент.')
+          : how === 'name' ? t('Розпізнано лише за назвою, без коду. Перевір матеріал і колір.')
+          : t('Етикетку не розпізнано. Заповни дані вручну.'),
         ean,
         ocrText: [hit ? `${hit.format}: ${hit.text}` : '', g.rawText.trim()].filter(Boolean).join('\n\n'),
         note:
@@ -246,7 +255,8 @@ export default function App() {
           : t('Не вдалося розпізнати — заповни вручну'),
       }
     } catch (e) {
-      return { spool: blankSpool(), isNew: true, note: t('Помилка розпізнавання: ') + (e as Error).message }
+      const msg = t('Помилка розпізнавання: ') + (e as Error).message
+      return { spool: blankSpool(), isNew: true, note: msg, check: msg }
     }
   }
 
@@ -258,7 +268,7 @@ export default function App() {
     try {
       for (let i = 0; i < n; i++) {
         setOcr({ p: 0, i, n })
-        const e = await recognise(files[i], (p) => setOcr({ p, i, n }))
+        const e = await recognise(files[i], (p) => setOcr((o) => ({ p: o && o.i === i ? Math.max(o.p, p) : p, i, n })))
         // The same spool twice (own QR on several photos) is shown once.
         if (!e.isNew && found.some((f) => f.spool.id === e.spool.id)) continue
         found.push(e)
@@ -274,6 +284,7 @@ export default function App() {
       const { brand, material, colorName, colorCode, hex, refill, netWeight, remaining } = best
       Object.assign(e.spool, { brand, material, colorName, colorCode, hex, refill, netWeight, remaining, barcode: e.ean })
       e.exact = true
+      e.check = undefined
       e.note = t('Розпізнано за штрихкодом — перевір і збережи')
     }
     const m = found.length
@@ -463,9 +474,15 @@ export default function App() {
       {ocr !== null && (
         <div className="overlay">
           <div className="busy">
-            <span className="pulse" />
+            <ProgressRings photo={ocr.p} total={(ocr.i + ocr.p) / ocr.n} step={ocr.i} />
             {ocr.n > 1 && <p className="muted small">{t('Фото {i} з {n}', { i: ocr.i + 1, n: ocr.n })}</p>}
             <p>{t('Читаю етикетку… {p}%', { p: Math.round(ocr.p * 100) })}</p>
+            {ocr.n > 1 && (
+              <p className="small legend">
+                <span className="dot photo" /> {t('це фото')} {Math.round(ocr.p * 100)}%
+                <span className="dot total" /> {t('усього')} {Math.round(((ocr.i + ocr.p) / ocr.n) * 100)}%
+              </p>
+            )}
             <p className="muted small">{t('Перший раз завантажується модуль розпізнавання.')}</p>
           </div>
         </div>
@@ -514,6 +531,7 @@ export default function App() {
           isNew={editing.isNew}
           ocrText={editing.ocrText}
           step={editing.step}
+          check={editing.check}
           usage={usage}
           onSave={onSave}
           onDelete={onDelete}

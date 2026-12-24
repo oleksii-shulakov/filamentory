@@ -458,7 +458,7 @@ export default function App() {
         </nav>
       ) : (
       <nav className="actions">
-        <button className="primary" onClick={() => gallery.current?.click()} aria-label={t('Сфотографувати або вибрати фото з альбому')}>{t('Скан')}</button>
+        <button className="primary" onClick={() => setScanning(true)} aria-label={t('Сканувати камерою або вибрати фото')}>{t('Скан')}</button>
         {nfc && <button onClick={startNfc}>NFC</button>}
         <button onClick={() => setEditing({ spool: blankSpool(), isNew: true })} aria-label={t('Додати вручну')}>{t('Вручну')}</button>
         {/* No `capture`: the phone offers camera or photo library; several photos can be picked at once. */}
@@ -515,6 +515,11 @@ export default function App() {
           usage={usage}
           notify={notify}
           onClose={() => setScanning(false)}
+          onPickPhotos={() => {
+            // Opening the picker right from the tap (iOS allows it only then); the scanner closes behind it.
+            gallery.current?.click()
+            setScanning(false)
+          }}
           onOpenSpool={(id) => {
             setScanning(false)
             const own = all.find((x) => x.id === id)

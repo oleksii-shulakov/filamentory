@@ -100,12 +100,19 @@ edit('android/.gitignore', (s) => once(s, 'keystore.properties', (x) => x.trimEn
 // ---------------------------------------------------------------- iOS
 const plistKeys = {
   NFCReaderUsageDescription: 'Reads and writes NFC tags on filament spools.',
-  NSCameraUsageDescription: 'Takes a photo of a spool label to recognise its material and colour.',
-  NSPhotoLibraryUsageDescription: 'Lets you choose a photo of a spool label.',
+  NSCameraUsageDescription:
+    'Uses the camera to scan spool boxes and labels (barcode and printed colour code) so their material and colour are filled in for you. Images stay on your device.',
+  NSPhotoLibraryUsageDescription: 'Lets you pick photos of spool labels to recognise their material and colour. Photos stay on your device.',
 }
+/** Apple Developer team (Oleksii Shulakov, individual). */
+const TEAM_ID = '2J424CKG68'
 edit('ios/App/App/Info.plist', (s) => {
   let add = ''
-  for (const [k, v] of Object.entries(plistKeys)) if (!s.includes(`<key>${k}</key>`)) add += `\t<key>${k}</key>\n\t<string>${v}</string>\n`
+  for (const [k, v] of Object.entries(plistKeys)) {
+    const re = new RegExp(`(<key>${k}</key>\\s*<string>)[^<]*(</string>)`)
+    if (re.test(s)) s = s.replace(re, `$1${v}$2`) // keep wording current
+    else add += `\t<key>${k}</key>\n\t<string>${v}</string>\n`
+  }
   if (!s.includes('<key>ITSAppUsesNonExemptEncryption</key>')) add += '\t<key>ITSAppUsesNonExemptEncryption</key>\n\t<false/>\n'
   if (!s.includes('<key>CFBundleURLTypes</key>'))
     add += `\t<key>CFBundleURLTypes</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>CFBundleURLName</key>\n\t\t\t<string>${SCHEME}</string>\n\t\t\t<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n\t\t\t\t<string>${SCHEME}</string>\n\t\t\t</array>\n\t\t</dict>\n\t</array>\n`
@@ -163,6 +170,8 @@ if (existsSync('ios/App/App')) {
     CODE_SIGN_ENTITLEMENTS: 'App/App.entitlements',
     MARKETING_VERSION: VERSION,
     CURRENT_PROJECT_VERSION: String(BUILD),
+    DEVELOPMENT_TEAM: TEAM_ID,
+    CODE_SIGN_STYLE: 'Automatic',
   }))
     proj.updateBuildProperty(k, v, null, 'App')
   // The xcode library leaves placeholder attributes on new file references: write what Xcode itself writes.

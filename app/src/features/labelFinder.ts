@@ -43,14 +43,34 @@ export function findLabels(img: Img, scale = 1, max = 3): LabelRect[] {
     acc += hist[v]
     if (acc > n * 0.03) { p97 = v; break }
   }
-  const minV = Math.max(110, p97 * 0.72)
-  let mask: Uint8Array = new Uint8Array(n)
-  for (let i = 0; i < n; i++) mask[i] = val[i] >= minV && sat[i] < 0.2 ? 1 : 0
+  // Several passes: a loose one (dim photos) and stricter ones that split a label from a white wall or table next to it.
+  const out: LabelRect[] = []
+  for (const [vk, sk, split] of [
+    [0.72, 0.2, 0],
+    [0.86, 0.12, 0],
+    [0.72, 0.2, 3],
+  ] as const) {
+    const minV = Math.max(110, p97 * vk)
+    let mask: Uint8Array = new Uint8Array(n)
+    for (let i = 0; i < n; i++) mask[i] = val[i] >= minV && sat[i] < sk ? 1 : 0
+    // Close the holes the printed text leaves (dilate, then erode)…
+    mask = erode(dilate(mask, w, h, 2), w, h, 2)
+    // …and optionally cut thin bridges to neighbouring white areas (erode, then dilate back).
+    if (split) mask = dilate(erode(mask, w, h, split), w, h, split)
+    for (const r of components(mask, w, h, scale)) if (!out.some((o) => same(o, r))) out.push(r)
+  }
+  return out.sort((p, q) => q.score - p.score).slice(0, max)
+}
 
-  // 2. Close the holes the printed text leaves (dilate, then erode).
-  mask = erode(dilate(mask, w, h, 2), w, h, 2)
+/** Two rectangles describing the same label. */
+function same(a: LabelRect, b: LabelRect): boolean {
+  const d = Math.hypot(a.cx - b.cx, a.cy - b.cy)
+  return d < Math.min(a.short, b.short) * 0.5 && Math.abs(a.long - b.long) < Math.max(a.long, b.long) * 0.25
+}
 
-  // 3. Connected white areas → rotated rectangles from their moments.
+/** Connected white areas → rotated rectangles from their moments. */
+function components(mask: Uint8Array, w: number, h: number, scale: number): LabelRect[] {
+  const n = w * h
   const seen = new Uint8Array(n)
   const stack = new Int32Array(n)
   const out: LabelRect[] = []
@@ -108,7 +128,7 @@ export function findLabels(img: Img, scale = 1, max = 3): LabelRect[] {
       score,
     })
   }
-  return out.sort((p, q) => q.score - p.score).slice(0, max)
+  return out
 }
 
 function dilate(m: Uint8Array, w: number, h: number, r: number): Uint8Array {

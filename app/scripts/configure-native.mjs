@@ -183,3 +183,21 @@ if (existsSync('ios/App/App')) {
   writeFileSync(pbxPath, out)
   console.log('updated:', pbxPath, `(version ${VERSION}, build ${BUILD}, entitlements, privacy manifest)`)
 }
+
+// ------------------------------------------------- iOS Swift packages without symlinks
+// Capacitor points every Swift package at ios/App/CapApp-SPM/symlinks/capacitor-ios, a symlink into node_modules.
+// Copying the project (zip, cloud folders, some file shares) turns that symlink into a plain file and Xcode then
+// fails with "Missing package product 'CapApp-SPM'". Point all of them straight at node_modules instead.
+if (existsSync('ios/App/CapApp-SPM/Package.swift')) {
+  const SYM = 'symlinks/capacitor-ios'
+  edit('ios/App/CapApp-SPM/Package.swift', (s) => s.replace(`path: "${SYM}"`, 'path: "../../../node_modules/@capacitor/ios"'))
+  const app = readFileSync('ios/App/CapApp-SPM/Package.swift', 'utf8')
+  for (const m of app.matchAll(/path: "\.\.\/\.\.\/\.\.\/node_modules\/(@[^/"]+\/[^"]+|[^@"][^"]*)"/g)) {
+    const pkgDir = `node_modules/${m[1]}`
+    if (m[1] === '@capacitor/ios' || !existsSync(`${pkgDir}/Package.swift`)) continue
+    // from node_modules/<scope>/<name> (or node_modules/<name>) up to node_modules/@capacitor/ios
+    const up = m[1].startsWith('@') ? '../../@capacitor/ios' : '../@capacitor/ios'
+    edit(`${pkgDir}/Package.swift`, (s) => s.replace(/path: "[^"]*symlinks\/capacitor-ios"/, `path: "${up}"`))
+  }
+  console.log('ok: Swift package paths point at node_modules (no symlinks needed)')
+}

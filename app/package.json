@@ -1,7 +1,7 @@
 {
   "name": "filamentory",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "predev": "node scripts/copy-ocr.mjs && node scripts/make-icons.mjs",
@@ -47,5 +47,5 @@
     "vite-plugin-pwa": "^2.0.0",
     "xcode": "^4.0.0"
   },
-  "build": 4
+  "build": 5
 }

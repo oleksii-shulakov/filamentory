@@ -123,13 +123,13 @@ edit('ios/App/App/Info.plist', (s) => {
   return s.slice(0, i) + add + s.slice(i)
 })
 
+// Only TAG: since the iOS 26 SDK App Store Connect rejects "NDEF" here (TAG covers NDEF reading/writing).
 const ENTITLEMENTS = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
 	<key>com.apple.developer.nfc.readersession.formats</key>
 	<array>
-		<string>NDEF</string>
 		<string>TAG</string>
 	</array>
 </dict>

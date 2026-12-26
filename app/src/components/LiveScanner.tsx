@@ -24,6 +24,8 @@ interface Props {
   onClose: () => void
   /** Pick photos from the library (or take one) instead of scanning live. */
   onPickPhotos: () => void
+  /** Read one of our NFC spool tags instead (only where NFC works). */
+  onNfc?: () => void
 }
 
 /** The same box stays in view for a while: count it again only after it was out of sight this long. */
@@ -34,7 +36,7 @@ const AGAIN_MS = 4000
  * each recognised box beeps and lands in the list; save them all at once.
  * Everything runs on the phone: barcode reader + text reader on camera frames.
  */
-export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos }: Props) {
+export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos, onNfc }: Props) {
   const video = useRef<HTMLVideoElement>(null)
   const [items, setItems] = useState<Found[]>([])
   const [status, setStatus] = useState(t('Запускаю камеру…'))
@@ -188,6 +190,11 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos 
         {items.length === 0 && (
           <button className="ghost scan-photos" onClick={onPickPhotos} aria-label={t('Вибрати фото з альбому')}>
             🖼 {t('Фото')}
+          </button>
+        )}
+        {onNfc && items.length === 0 && (
+          <button className="ghost scan-photos" onClick={onNfc} aria-label={t('Зчитати NFC-мітку котушки')}>
+            NFC
           </button>
         )}
         {torch !== null && (

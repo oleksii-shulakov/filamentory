@@ -463,7 +463,6 @@ export default function App() {
       ) : (
       <nav className="actions">
         <button className="primary" onClick={() => { unlockSound(); setScanning(true) }} aria-label={t('Сканувати камерою або вибрати фото')}>{t('Скан')}</button>
-        {nfc && <button onClick={startNfc}>NFC</button>}
         <button onClick={() => setEditing({ spool: blankSpool(), isNew: true })} aria-label={t('Додати вручну')}>{t('Вручну')}</button>
         {/* No `capture`: the phone offers camera or photo library; several photos can be picked at once. */}
         <input ref={gallery} type="file" accept="image/*" multiple hidden onChange={(e) => {
@@ -519,6 +518,14 @@ export default function App() {
           usage={usage}
           notify={notify}
           onClose={() => setScanning(false)}
+          onNfc={
+            nfc
+              ? () => {
+                  setScanning(false)
+                  startNfc()
+                }
+              : undefined
+          }
           onPickPhotos={() => {
             // Opening the picker right from the tap (iOS allows it only then); the scanner closes behind it.
             unlockSound()

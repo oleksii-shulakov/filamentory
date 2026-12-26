@@ -13,6 +13,7 @@ import { Settings } from './components/Settings'
 import { Sheet } from './components/Sheet'
 import { scanPhoto } from './features/label'
 import { productCode } from './features/barcode'
+import { beep, unlockSound } from './features/sound'
 import { nfcMode, readTag, type NfcMode, type TagRead } from './features/nfc'
 import { parseSpoolId } from './features/links'
 import { t, useLang } from './i18n'
@@ -291,6 +292,9 @@ export default function App() {
     const list = found.map((e, i) => (m > 1 ? { ...e, step: `${i + 1} / ${m}` } : e))
     setQueue(list)
     if (list[0]) say(list[0])
+    // Pip-pip for every exactly recognised photo (one pip if none).
+    const sure = list.filter((e) => e.exact).length
+    if (sure) beep(2)
   }
 
 
@@ -458,7 +462,7 @@ export default function App() {
         </nav>
       ) : (
       <nav className="actions">
-        <button className="primary" onClick={() => setScanning(true)} aria-label={t('Сканувати камерою або вибрати фото')}>{t('Скан')}</button>
+        <button className="primary" onClick={() => { unlockSound(); setScanning(true) }} aria-label={t('Сканувати камерою або вибрати фото')}>{t('Скан')}</button>
         {nfc && <button onClick={startNfc}>NFC</button>}
         <button onClick={() => setEditing({ spool: blankSpool(), isNew: true })} aria-label={t('Додати вручну')}>{t('Вручну')}</button>
         {/* No `capture`: the phone offers camera or photo library; several photos can be picked at once. */}
@@ -517,6 +521,7 @@ export default function App() {
           onClose={() => setScanning(false)}
           onPickPhotos={() => {
             // Opening the picker right from the tap (iOS allows it only then); the scanner closes behind it.
+            unlockSound()
             gallery.current?.click()
             setScanning(false)
           }}

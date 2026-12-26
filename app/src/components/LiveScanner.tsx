@@ -5,6 +5,7 @@ import { productCode, readBarcode } from '../features/barcode'
 import { openReader, readPicture, type LabelGuess } from '../features/label'
 import { parseSpoolId } from '../features/links'
 import { t } from '../i18n'
+import { beep } from '../features/sound'
 import { LocationSelect } from './LocationSelect'
 import { SpoolDisk } from './SpoolDisk'
 
@@ -42,7 +43,6 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos 
   const [torch, setTorch] = useState<null | boolean>(null) // null: this camera has no torch
   const [saving, setSaving] = useState(false)
   const track = useRef<MediaStreamTrack | null>(null)
-  const audio = useRef<AudioContext | null>(null)
   const open = useRef(onOpenSpool)
   useEffect(() => {
     open.current = onOpenSpool
@@ -55,28 +55,6 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos 
     const lastSeen = new Map<string, number>() // key → time it was last recognised
     const knownEan = new Map<string, Partial<Spool> & { key: string }>() // box barcode → filament, learnt while scanning
     const frame = document.createElement('canvas')
-
-    // The page was opened by a tap, so sound may start now (iOS needs that).
-    try {
-      audio.current = new AudioContext()
-    } catch {
-      audio.current = null
-    }
-
-    const beep = () => {
-      navigator.vibrate?.(60)
-      const ctx = audio.current
-      if (!ctx) return
-      ctx.resume().catch(() => {})
-      const o = ctx.createOscillator()
-      const g = ctx.createGain()
-      o.frequency.value = 1800
-      g.gain.setValueAtTime(0.25, ctx.currentTime)
-      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.12)
-      o.connect(g).connect(ctx.destination)
-      o.start()
-      o.stop(ctx.currentTime + 0.13)
-    }
 
     const found = (f: Partial<Spool> & { key: string }) => {
       const now = Date.now()
@@ -91,7 +69,7 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos 
         copy[i] = { ...copy[i], count: copy[i].count + 1 }
         return copy
       })
-      beep()
+      beep(2)
       setFlash({ text: `${fields.material} · ${fields.colorName}`, hex: fields.hex ?? '#9aa0a6' })
       setTimeout(() => setFlash(null), 1200)
     }
@@ -173,7 +151,6 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos 
       stream?.getTracks().forEach((x) => x.stop())
       worker?.terminate()
       frame.width = frame.height = 0
-      audio.current?.close().catch(() => {})
     }
   }, [])
 

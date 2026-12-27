@@ -248,6 +248,16 @@ input:disabled, select:disabled { opacity: 0.65; cursor: not-allowed; }
   position: relative; margin-top: auto; padding: 10px 12px calc(var(--safe-b) + 12px);
   background: var(--panel); color: var(--ink); border-radius: 18px 18px 0 0;
 }
+.scan-tips {
+  position: absolute; left: 12px; right: 12px; top: calc(var(--safe-t, 0px) + 64px); z-index: 2;
+  background: rgba(0, 0, 0, .85); color: #fff; border-radius: 14px; padding: 12px 14px; font-size: 14px; line-height: 1.35;
+}
+.scan-tips ul { margin: 6px 0 8px; padding-left: 18px; }
+.scan-tips li { margin: 4px 0; }
+.scan-tips button { color: #fff; }
+.scan-hint { margin: 0 0 8px; padding: 6px 10px; border-radius: 10px; background: color-mix(in srgb, #f5a623 18%, transparent); font-size: 13px; }
+.scan-ask { display: inline-flex; gap: 6px; margin-left: 6px; vertical-align: middle; }
+.scan-list .scan-ask button { min-width: 0; min-height: 30px; font-size: 13px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; }
 .scan-list { list-style: none; margin: 0 0 8px; padding: 0; max-height: 30dvh; overflow-y: auto; }
 .scan-list li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .scan-list button { min-width: 36px; min-height: 36px; font-size: 18px; padding: 0; }

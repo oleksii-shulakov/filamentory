@@ -37,9 +37,18 @@ export interface Meta {
   value: unknown
 }
 
+/** A label cut out of a scanned photo, kept only when the person turned that on (see features/samples). */
+export interface Sample {
+  id: string
+  at: number
+  blob: Blob
+  result: string
+}
+
 class FilamentDB extends Dexie {
   spools!: Table<Spool, string>
   meta!: Table<Meta, string>
+  samples!: Table<Sample, string>
   constructor() {
     super('filament-catalog')
     this.version(1).stores({
@@ -49,6 +58,7 @@ class FilamentDB extends Dexie {
     this.version(2).stores({
       spools: 'id, updatedAt, dirty, deleted, location, material, tagUid, barcode',
     })
+    this.version(3).stores({ samples: 'id, at' })
   }
 }
 

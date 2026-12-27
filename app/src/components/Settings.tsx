@@ -5,6 +5,7 @@ import { getSyncSettings, lastSyncAt, saveSyncSettings, syncNow } from '../data/
 import { catalog, storeCatalog } from '../data/catalog'
 import { importFromGitHub } from '../data/bambuImport'
 import { LANGS, locale, setLang, t, tn, useLang } from '../i18n'
+import { clearSamples, collecting, sampleCount, sampleFiles, setCollecting } from '../features/samples'
 
 const colorsN = (n: number) => tn(n, ['колір', 'кольори', 'кольорів'], ['colour', 'colours'])
 const materialsN = (n: number) => tn(n, ['матеріал', 'матеріали', 'матеріалів'], ['material', 'materials'])
@@ -19,9 +20,15 @@ export function Settings({ onClose, notify }: { onClose: () => void; notify: (m:
   const [cat, setCat] = useState(catalog())
   const [catBusy, setCatBusy] = useState(false)
   const file = useRef<HTMLInputElement>(null)
+  const [collect, setCollect] = useState(false)
+  const [samples, setSamples] = useState(0)
   const lang = useLang()
 
   useEffect(() => {
+    Promise.all([collecting(), sampleCount()]).then(([on, n]) => {
+      setCollect(on)
+      setSamples(n)
+    })
     Promise.all([getSyncSettings(), getMeta('linkBase', ''), lastSyncAt()]).then(([s, b, l]) => {
       setServerUrl(s.serverUrl)
       setToken(s.token)
@@ -30,6 +37,26 @@ export function Settings({ onClose, notify }: { onClose: () => void; notify: (m:
       setReady(true)
     })
   }, [])
+
+  async function shareSamples() {
+    const files = await sampleFiles()
+    const data = { files, title: 'Filamentory labels', text: t('Етикетки для покращення розпізнавання Filamentory. Надішли на oleksii@shulakov.org.ua') }
+    try {
+      if (navigator.canShare?.(data)) await navigator.share(data)
+      else {
+        // No share sheet with files here (desktop browser): download them one by one.
+        for (const f of files) {
+          const a = document.createElement('a')
+          a.href = URL.createObjectURL(f)
+          a.download = f.name
+          a.click()
+          setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+        }
+      }
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') notify((e as Error).message)
+    }
+  }
 
   async function persist() {
     await saveSyncSettings({ serverUrl, token })
@@ -149,6 +176,38 @@ export function Settings({ onClose, notify }: { onClose: () => void; notify: (m:
         </p>
         <div className="row">
           <button onClick={updateCatalog} disabled={catBusy}>{catBusy ? t('Завантажую…') : t('Оновити з GitHub')}</button>
+        </div>
+      </section>
+
+      <section className="set">
+        <h3>{t('Покращення розпізнавання')}</h3>
+        <label className="field check">
+          <input
+            id="set-samples"
+            type="checkbox"
+            checked={collect}
+            onChange={async (e) => {
+              await setCollecting(e.target.checked)
+              setCollect(e.target.checked)
+            }}
+          />
+          <span>{t('Зберігати етикетки зі сканувань')}</span>
+        </label>
+        <p className="muted small">
+          {t('Вимкнено за замовчуванням. Зберігаються лише вирізані білі етикетки, без решти фото, і лише на цьому телефоні (до {n}). Нікуди не надсилаються самі: поділитися ними можеш лише ти.', { n: 200 })}
+        </p>
+        <div className="row">
+          <button onClick={shareSamples} disabled={!samples}>{t('Поділитися')} {samples || ''}</button>
+          <button
+            className="ghost"
+            disabled={!samples}
+            onClick={async () => {
+              await clearSamples()
+              setSamples(0)
+            }}
+          >
+            {t('Очистити')}
+          </button>
         </div>
       </section>
 

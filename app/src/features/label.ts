@@ -23,20 +23,20 @@ const digitsOnly = (s: string) => s.toUpperCase().replace(/[OQD]/g, '0').replace
 
 /**
  * Box SKU, e.g. "SKU: A15-B0-1.75-1000-SPL": material A15 (Bambu id GFA15), colour B0, Ø1.75, 1000 g,
- * SPL = with spool / REF = refill. Tolerates OCR noise: spaces, wrong dashes, O↔0, I↔1, B↔8.
+ * SPL = with spool; SPLFREE (spool-free) or REF = refill. Tolerates OCR noise: spaces, wrong dashes, O↔0, I↔1, B↔8.
  */
 /** OCR often reads letters as look-alike digits (B→8, S→5…); undo that where a letter must be. */
 const letterOnly = (c: string) => ({ '8': 'B', '5': 'S', '0': 'O', '1': 'I', '2': 'Z', '6': 'G', '4': 'A' })[c] ?? c.toUpperCase()
 
 export function parseSku(text: string): Pick<LabelGuess, 'sku' | 'netWeight' | 'refill'> | null {
-  const re = /([A-Z0-9])\s?([0-9OQDILS|]{2})\s?[-–—_.~]\s?([A-Z0-9])\s?([0-9OQDIL|]{1,2})\s?[-–—_.~]\s?1\s?[.,]\s?7\d(?:\s?[-–—_.~]\s?([0-9OQDILS|]{3,4}))?(?:\s?[-–—_.~]\s?(SPL|REF|SP|RE))?/gi
+  const re = /([A-Z0-9])\s?([0-9OQDILS|]{2})\s?[-–—_.~]\s?([A-Z0-9])\s?([0-9OQDIL|]{1,2})\s?[-–—_.~]\s?1\s?[.,]\s?7\d(?:\s?[-–—_.~]\s?([0-9OQDILS|]{3,4}))?(?:\s?[-–—_.~]\s?(SPL\s?FR[E3]{1,2}|SPLF\w*|SPL|REF\w*|SP|RE))?/gi
   for (const m of text.matchAll(re)) {
     const sku = `${letterOnly(m[1])}${digitsOnly(m[2])}-${letterOnly(m[3])}${digitsOnly(m[4])}`
     if (!colorBySku(sku)) continue
     const out: Pick<LabelGuess, 'sku' | 'netWeight' | 'refill'> = { sku }
     const w = m[5] ? parseInt(digitsOnly(m[5]), 10) : NaN
     if (w >= 100 && w <= 5000) out.netWeight = w
-    if (m[6]) out.refill = /^RE/i.test(m[6])
+    if (m[6]) out.refill = /^RE|F/i.test(m[6])
     return out
   }
   return null
@@ -64,7 +64,9 @@ export function parseLabel(text: string): LabelGuess {
 
   // Best case: the box SKU (printed under the barcode) identifies material and colour exactly.
   const sku = parseSku(text)
+  const saysRefill = /\bREFILL\b|SPOOL[\s-]?FREE|WITHOUT\s+SPOOL/i.test(text)
   if (sku) {
+    if (sku.refill === undefined && saysRefill) sku.refill = true
     const c = colorBySku(sku.sku!)!
     Object.assign(guess, sku, { brand: 'Bambu Lab', material: c.line, colorName: c.name, colorCode: c.code, hex: c.hex, matchedBy: 'sku' })
     return guess
@@ -84,6 +86,7 @@ export function parseLabel(text: string): LabelGuess {
     Object.assign(guess, { brand: 'Bambu Lab', material: code.line, colorName: code.name, colorCode: code.code, hex: code.hex, matchedBy: 'code' })
     // Confirmed: the material printed on the label is this code's material (one misread digit can land on another filament).
     guess.confirmed = code.line === line
+    if (saysRefill) guess.refill = true
     return guess
   }
 
@@ -104,6 +107,7 @@ export function parseLabel(text: string): LabelGuess {
   }
   // A colour name alone in noise is not a recognition; with the material printed next to it, it is.
   if (guess.material && (line || guess.colorName)) guess.matchedBy = 'name'
+  if (saysRefill && guess.matchedBy) guess.refill = true
 
   return guess
 }
@@ -202,6 +206,28 @@ function cutLabel(src: HTMLCanvasElement, r: LabelRect, flip: boolean): HTMLCanv
   ctx.drawImage(src, 0, 0)
   return c
 }
+
+/** The white labels of a picture as small grey JPEGs (for the opt-in recognition samples). Never the whole picture. */
+export async function labelCrops(src: HTMLCanvasElement): Promise<Blob[]> {
+  const out: Blob[] = []
+  for (const r of labelsOn(src)) {
+    const cut = cutLabel(src, r, false)
+    const k = Math.min(1, 1600 / Math.max(cut.width, cut.height))
+    const c = document.createElement('canvas')
+    c.width = Math.round(cut.width * k)
+    c.height = Math.round(cut.height * k)
+    c.getContext('2d')!.drawImage(cut, 0, 0, c.width, c.height)
+    release(cut)
+    const b = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/jpeg', 0.8))
+    release(c)
+    if (b) out.push(b)
+  }
+  return out
+}
+
+/** A photo file as a canvas (EXIF-rotated, at most 2400 px). */
+export const photoCanvas = (file: Blob) => toCanvas(file)
+
 
 const exact = (g: LabelGuess) => g.matchedBy === 'sku' || (g.matchedBy === 'code' && !!g.confirmed)
 /** Unconfirmed colour code beats names; names beat nothing. */

@@ -6,6 +6,7 @@ import { openReader, readPicture, type LabelGuess } from '../features/label'
 import { parseSpoolId } from '../features/links'
 import { t } from '../i18n'
 import { beep } from '../features/sound'
+import { keepSamples } from '../features/samples'
 import { LocationSelect } from './LocationSelect'
 import { SpoolDisk } from './SpoolDisk'
 
@@ -30,6 +31,25 @@ interface Props {
 
 /** The same box stays in view for a while: count it again only after it was out of sight this long. */
 const AGAIN_MS = 4000
+/** Turning a box over to its SKU side: a spool-or-refill answer this soon after counts for the same box. */
+const PAIR_MS = 25000
+
+/** Spool or refill is printed only in the SKU; until it is read, a box is "?" and can be completed. */
+const keyOf = (f: Partial<Spool>) => `${f.colorCode}|${f.netWeight}|${f.refill === undefined ? '?' : f.refill ? 'r' : 's'}`
+
+/** Move `n` boxes of the item `from` into an item with these fields (merging with one that already has them). */
+function moveBoxes(list: Found[], from: string, fields: Partial<Spool>, n = 1): Found[] {
+  const to = keyOf(fields)
+  if (to === from) return list
+  const out = list.map((x) => (x.key === from ? { ...x, count: x.count - n } : x))
+  const i = out.findIndex((x) => x.key === to)
+  if (i >= 0) out[i] = { ...out[i], count: out[i].count + n }
+  else {
+    const at = out.findIndex((x) => x.key === from)
+    out.splice(at < 0 ? 0 : at, 0, { key: to, fields, count: n })
+  }
+  return out.filter((x) => x.count > 0)
+}
 
 /**
  * Continuous scanning, like a shop's hand scanner: point the camera at boxes one after another,
@@ -44,6 +64,7 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
   const [location, setLocation] = useState('')
   const [torch, setTorch] = useState<null | boolean>(null) // null: this camera has no torch
   const [saving, setSaving] = useState(false)
+  const [tips, setTips] = useState(false)
   const track = useRef<MediaStreamTrack | null>(null)
   const open = useRef(onOpenSpool)
   useEffect(() => {
@@ -58,12 +79,34 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
     const knownEan = new Map<string, Partial<Spool> & { key: string }>() // box barcode → filament, learnt while scanning
     const frame = document.createElement('canvas')
 
-    const found = (f: Partial<Spool> & { key: string }) => {
+    const pending = new Map<string, { at: number; ean: string }>() // "?" boxes waiting for their SKU side
+    /** Returns true when this was a new box (or completed one): worth a sample. */
+    const found = (f: Partial<Spool> & { key: string }, ean = ''): boolean => {
       const now = Date.now()
       const prev = lastSeen.get(f.key)
       lastSeen.set(f.key, now)
-      if (prev && now - prev < AGAIN_MS) return // still the same box in view
+      const waiting = pending.get(f.key)
+      if (waiting && ean && !waiting.ean) waiting.ean = ean // the barcode read on a later frame of the same side
+      if (prev && now - prev < AGAIN_MS) return false // still the same box in view
       const { key, ...fields } = f
+
+      // The SKU side of a box whose barcode side was just counted: complete that box instead of adding one.
+      if (fields.refill !== undefined) {
+        const open = keyOf({ ...fields, refill: undefined })
+        const p = pending.get(open)
+        if (p && now - p.at < PAIR_MS) {
+          pending.delete(open)
+          const done = { ...fields, ...(p.ean ? { barcode: p.ean } : {}) }
+          // Its barcode now says spool or refill too: next time the barcode alone is enough.
+          if (p.ean) knownEan.set(p.ean, { key, ...done })
+          setItems((list) => moveBoxes(list, open, done))
+          beep(1)
+          setFlash({ text: `${fields.colorName} · ${fields.refill ? t('рефіл') : t('котушка')}`, hex: fields.hex ?? '#9aa0a6' })
+          setTimeout(() => setFlash(null), 1200)
+          return true
+        }
+      } else pending.set(key, { at: now, ean })
+
       setItems((list) => {
         const i = list.findIndex((x) => x.key === key)
         if (i < 0) return [{ key, fields, count: 1 }, ...list]
@@ -74,6 +117,7 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
       beep(2)
       setFlash({ text: `${fields.material} · ${fields.colorName}`, hex: fields.hex ?? '#9aa0a6' })
       setTimeout(() => setFlash(null), 1200)
+      return true
     }
 
     async function run() {
@@ -141,7 +185,8 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
         const f = toFields(guess, ean)
         if (f) {
           if (ean && guess.matchedBy === 'sku') knownEan.set(ean, f)
-          found(f)
+          // Opt-in samples: the labels of each newly counted box (the frame is still this one while we wait).
+          if (found(f, ean)) await keepSamples(frame, `live ${guess.matchedBy} ${f.colorCode}${f.refill === undefined ? '' : f.refill ? ' refill' : ' spool'}`).catch(() => {})
         }
         await sleep(60)
       }
@@ -167,11 +212,19 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
   }
 
   const total = items.reduce((n, x) => n + x.count, 0)
+  const unsure = items.some((x) => x.fields.refill === undefined)
+
+  /** The person answers "spool or refill" for boxes whose SKU side was not scanned. */
+  const settle = (key: string, refill: boolean) =>
+    setItems((list) => {
+      const it = list.find((x) => x.key === key)
+      return it ? moveBoxes(list, key, { ...it.fields, refill }, it.count) : list
+    })
 
   async function saveAll() {
     setSaving(true)
     for (const it of items)
-      for (let i = 0; i < it.count; i++) await saveSpool(blankSpool({ ...it.fields, location }))
+      for (let i = 0; i < it.count; i++) await saveSpool(blankSpool({ ...it.fields, refill: it.fields.refill ?? false, location }))
     notify(t('Додано котушок: {n}', { n: total }))
     onClose()
   }
@@ -197,18 +250,32 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
             NFC
           </button>
         )}
+        <button className="ghost" onClick={() => setTips((x) => !x)} aria-label={t('Як сканувати')} aria-expanded={tips}>?</button>
         {torch !== null && (
           <button className={torch ? 'primary' : 'ghost'} onClick={toggleTorch} aria-label={t('Ліхтарик')}>
             🔦
           </button>
         )}
       </header>
+      {tips && (
+        <div className="scan-tips" role="note">
+          <b>{t('Як сканувати')}</b>
+          <ul>
+            <li>{t('Наведи на штрихкод або білу етикетку з кодом кольору. «Пік-пік» — котушку розпізнано точно.')}</li>
+            <li>{t('Котушка чи рефіл, Bambu Lab пише лише в артикулі (SKU): …-SPL — з котушкою, …-SPLFREE — рефіл.')}</li>
+            <li>{t('На коробках з котушкою SKU під штрихкодом. На рефілах — на іншому боці етикетки: поверни коробку, і запис уточниться.')}</li>
+            <li>{t("Після цього штрихкод запам'ятовується: такі ж коробки далі розпізнаються одразу.")}</li>
+          </ul>
+          <button className="ghost" onClick={() => setTips(false)}>{t('Зрозуміло')}</button>
+        </div>
+      )}
       {flash && (
         <div className="scan-flash" style={{ borderColor: flash.hex }}>
           ✓ {flash.text}
         </div>
       )}
       <footer className="scan-bottom">
+        {unsure && <p className="scan-hint">↻ {t('Котушка чи рефіл? Поверни коробку стороною з SKU або вибери нижче.')}</p>}
         {items.length > 0 && (
           <ul className="scan-list">
             {items.map((it) => (
@@ -217,6 +284,12 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
                 <span className="grow">
                   <b>{it.fields.colorName}</b>
                   <span className="muted small"> · {it.fields.material}{it.fields.refill ? ' · ' + t('рефіл') : ''}</span>
+                  {it.fields.refill === undefined && (
+                    <span className="scan-ask">
+                      <button className="ghost small" onClick={() => settle(it.key, false)}>{t('котушка')}</button>
+                      <button className="ghost small" onClick={() => settle(it.key, true)}>{t('рефіл')}</button>
+                    </span>
+                  )}
                 </span>
                 <button className="ghost" onClick={() => change(it.key, -1)} aria-label={t('Менше')}>−</button>
                 <b>{it.count}</b>
@@ -244,13 +317,13 @@ function fromCatalog(code: string, refill?: boolean, netWeight?: number): Partia
   const c = colorByCode(code)!
   const w = netWeight || 1000
   return {
-    key: `${c.code}|${refill ? 'r' : 's'}|${w}`,
+    key: keyOf({ colorCode: c.code, netWeight: w, refill }),
     brand: 'Bambu Lab',
     material: c.line,
     colorName: c.name,
     colorCode: c.code,
     hex: c.hex,
-    refill: !!refill,
+    refill,
     netWeight: w,
     remaining: w,
   }

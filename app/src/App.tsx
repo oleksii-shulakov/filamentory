@@ -11,7 +11,8 @@ import { SpoolEditor } from './components/SpoolEditor'
 import { ProgressRings } from './components/ProgressRings'
 import { Settings } from './components/Settings'
 import { Sheet } from './components/Sheet'
-import { scanPhoto } from './features/label'
+import { photoCanvas, release, scanPhoto } from './features/label'
+import { collecting, keepSamples } from './features/samples'
 import { productCode } from './features/barcode'
 import { beep, unlockSound } from './features/sound'
 import { nfcMode, readTag, type NfcMode, type TagRead } from './features/nfc'
@@ -54,6 +55,8 @@ interface Editing {
   step?: string
   /** Recognition was not sure: shown on top of the editor until the person checks the filament. */
   check?: string
+  /** Spool or refill was read (SKU) or known (barcode seen before), not just the default. */
+  refillKnown?: boolean
 }
 
 export default function App() {
@@ -237,7 +240,14 @@ export default function App() {
         ...(g.netWeight ? { netWeight: g.netWeight, remaining: g.netWeight } : {}),
       })
       const how = fromTwin ? 'barcode' : g.matchedBy
+      // Opt-in: keep the labels of this photo (cut out, never the whole photo) to improve recognition.
+      if (await collecting()) {
+        const c = await photoCanvas(file)
+        await keepSamples(c, `photo ${how ?? 'none'} ${spool.colorCode}${g.refill === undefined ? '' : g.refill ? ' refill' : ' spool'}`).catch(() => {})
+        release(c)
+      }
       return {
+        refillKnown: g.refill !== undefined || (!!fromTwin && !!twin),
         spool,
         isNew: true,
         exact: how === 'sku' || how === 'barcode' || (how === 'code' && !!g.confirmed),
@@ -288,6 +298,20 @@ export default function App() {
       e.check = undefined
       e.note = t('Розпізнано за штрихкодом — перевір і збережи')
     }
+    // Two sides of one refill box: the barcode side gives the colour, the SKU side (often without a barcode) says refill.
+    for (const sku of found.filter((e) => e.isNew && e.exact && e.refillKnown && !e.ean)) {
+      const other = found.find((e) => e !== sku && e.isNew && e.exact && !e.refillKnown && e.spool.colorCode === sku.spool.colorCode)
+      if (!other) continue
+      other.spool.refill = sku.spool.refill
+      other.refillKnown = true
+      // That barcode now also tells spool or refill.
+      if (other.ean) other.spool.barcode = other.ean
+      other.note = t('Дві сторони однієї коробки: колір за штрихкодом, котушка чи рефіл за SKU')
+      found.splice(found.indexOf(sku), 1)
+    }
+    // Spool or refill not seen: say so (the SKU is on the other side of a refill's label).
+    for (const e of found)
+      if (e.isNew && e.exact && !e.refillKnown) e.note = `${e.note} · ${t('котушка чи рефіл — перевір: SKU на іншому боці етикетки')}`
     const m = found.length
     const list = found.map((e, i) => (m > 1 ? { ...e, step: `${i + 1} / ${m}` } : e))
     setQueue(list)

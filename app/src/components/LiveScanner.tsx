@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { blankSpool, db, saveSpool, type Spool } from '../data/db'
+import { db, type Spool } from '../data/db'
 import { colorByCode } from '../data/catalog'
 import { productCode, readBarcode } from '../features/barcode'
 import { openReader, readPicture, type LabelGuess } from '../features/label'
@@ -7,6 +7,7 @@ import { parseSpoolId } from '../features/links'
 import { t } from '../i18n'
 import { beep } from '../features/sound'
 import { keepSamples } from '../features/samples'
+import { SaveWizard } from './SaveWizard'
 import { LocationSelect } from './LocationSelect'
 import { SpoolDisk } from './SpoolDisk'
 
@@ -63,8 +64,9 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
   const [flash, setFlash] = useState<{ text: string; hex: string } | null>(null)
   const [location, setLocation] = useState('')
   const [torch, setTorch] = useState<null | boolean>(null) // null: this camera has no torch
-  const [saving, setSaving] = useState(false)
   const [tips, setTips] = useState(false)
+  const [wizard, setWizard] = useState(false)
+  const hold = useRef(false) // the scanner rests while the save wizard is open
   const track = useRef<MediaStreamTrack | null>(null)
   const open = useRef(onOpenSpool)
   useEffect(() => {
@@ -152,7 +154,7 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
       setStatus(t('Наведи на етикетку або штрихкод'))
 
       while (!stop) {
-        if (!v.videoWidth) {
+        if (!v.videoWidth || hold.current) {
           await sleep(100)
           continue
         }
@@ -229,12 +231,9 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
       return it ? moveBoxes(list, key, { ...it.fields, refill }, it.count) : list
     })
 
-  async function saveAll() {
-    setSaving(true)
-    for (const it of items)
-      for (let i = 0; i < it.count; i++) await saveSpool(blankSpool({ ...it.fields, refill: it.fields.refill ?? false, location }))
-    notify(t('Додано котушок: {n}', { n: total }))
-    onClose()
+  function saveAll() {
+    hold.current = true
+    setWizard(true)
   }
 
   const change = (key: string, d: number) =>
@@ -310,11 +309,25 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
           <span className="grow">
             <LocationSelect value={location} usage={usage} onChange={setLocation} notify={notify} />
           </span>
-          <button className="primary" disabled={!total || saving} onClick={saveAll}>
+          <button className="primary" disabled={!total || wizard} onClick={saveAll}>
             {t('Зберегти')} {total || ''}
           </button>
         </div>
       </footer>
+      {wizard && (
+        <SaveWizard
+          items={items}
+          location={location}
+          onBack={() => {
+            hold.current = false
+            setWizard(false)
+          }}
+          onDone={(n) => {
+            notify(t('Додано котушок: {n}', { n }))
+            onClose()
+          }}
+        />
+      )}
     </div>
   )
 }

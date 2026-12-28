@@ -76,6 +76,11 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
     let stream: MediaStream | null = null
     let worker: Awaited<ReturnType<typeof openReader>> | null = null
     const lastSeen = new Map<string, number>() // key → time it was last recognised
+    // A slow phone may read the same box only every few seconds: count it again only once it really left the
+    // frame — another box was seen since, or at least two frames showed nothing.
+    let empty = 0 // frames read with nothing recognised
+    let lastKey = ''
+    const emptyAt = new Map<string, number>()
     const knownEan = new Map<string, Partial<Spool> & { key: string }>() // box barcode → filament, learnt while scanning
     const frame = document.createElement('canvas')
 
@@ -84,10 +89,13 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
     const found = (f: Partial<Spool> & { key: string }, ean = ''): boolean => {
       const now = Date.now()
       const prev = lastSeen.get(f.key)
+      const left = lastKey !== f.key || empty - (emptyAt.get(f.key) ?? 0) >= 2
       lastSeen.set(f.key, now)
+      emptyAt.set(f.key, empty)
+      lastKey = f.key
       const waiting = pending.get(f.key)
       if (waiting && ean && !waiting.ean) waiting.ean = ean // the barcode read on a later frame of the same side
-      if (prev && now - prev < AGAIN_MS) return false // still the same box in view
+      if (prev && (now - prev < AGAIN_MS || !left)) return false // still the same box in view
       const { key, ...fields } = f
 
       // The SKU side of a box whose barcode side was just counted: complete that box instead of adding one.
@@ -187,7 +195,7 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
           if (ean && guess.matchedBy === 'sku') knownEan.set(ean, f)
           // Opt-in samples: the labels of each newly counted box (the frame is still this one while we wait).
           if (found(f, ean)) await keepSamples(frame, `live ${guess.matchedBy} ${f.colorCode}${f.refill === undefined ? '' : f.refill ? ' refill' : ' spool'}`).catch(() => {})
-        }
+        } else empty++
         await sleep(60)
       }
     }

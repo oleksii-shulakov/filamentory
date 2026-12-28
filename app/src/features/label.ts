@@ -65,8 +65,11 @@ export function parseLabel(text: string): LabelGuess {
   // Best case: the box SKU (printed under the barcode) identifies material and colour exactly.
   const sku = parseSku(text)
   const saysRefill = /\bREFILL\b|SPOOL[\s-]?FREE|WITHOUT\s+SPOOL/i.test(text)
+  // The round badge on the side label of a spool box reads "With Spool".
+  const saysSpool = !saysRefill && /\bWITH\s*SPOOL\b/i.test(text)
   if (sku) {
     if (sku.refill === undefined && saysRefill) sku.refill = true
+    if (sku.refill === undefined && saysSpool) sku.refill = false
     const c = colorBySku(sku.sku!)!
     Object.assign(guess, sku, { brand: 'Bambu Lab', material: c.line, colorName: c.name, colorCode: c.code, hex: c.hex, matchedBy: 'sku' })
     return guess
@@ -87,6 +90,7 @@ export function parseLabel(text: string): LabelGuess {
     // Confirmed: the material printed on the label is this code's material (one misread digit can land on another filament).
     guess.confirmed = code.line === line
     if (saysRefill) guess.refill = true
+    else if (saysSpool) guess.refill = false
     return guess
   }
 
@@ -108,6 +112,7 @@ export function parseLabel(text: string): LabelGuess {
   // A colour name alone in noise is not a recognition; with the material printed next to it, it is.
   if (guess.material && (line || guess.colorName)) guess.matchedBy = 'name'
   if (saysRefill && guess.matchedBy) guess.refill = true
+  else if (saysSpool && guess.matchedBy) guess.refill = false
 
   return guess
 }

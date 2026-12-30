@@ -254,6 +254,8 @@ export function SpoolEditor({ initial, isNew, usage, ocrText, step, check, onSav
         <label className="field">
           <span>{t('Відтінок')}</span>
           <span className="hexrow">
+            {/* iOS draws the native colour well oddly: show our own swatch and lay the (invisible) picker over it */}
+            <span className="hexswatch" style={{ background: /^#[0-9a-f]{6}$/i.test(s.hex) ? s.hex : '#9aa0a6' }}>
             <input
               id="ed-hex"
               disabled={locked}
@@ -264,6 +266,7 @@ export function SpoolEditor({ initial, isNew, usage, ocrText, step, check, onSav
                 set('hex', e.target.value)
               }}
             />
+            </span>
             <code>{s.hex.toUpperCase()}</code>
           </span>
         </label>
@@ -287,7 +290,7 @@ export function SpoolEditor({ initial, isNew, usage, ocrText, step, check, onSav
           <span>{t('Порожня котушка, г')}</span>
           <input id="ed-tare" inputMode="numeric" value={s.spoolWeight} onChange={(e) => set('spoolWeight', Math.max(0, parseInt(e.target.value || '0', 10)))} />
         </label>
-        <div className="field">
+        <div className="field span2">
           <span>{t('Сушив')}</span>
           <span className="daterow">
             <input
@@ -305,7 +308,7 @@ export function SpoolEditor({ initial, isNew, usage, ocrText, step, check, onSav
             )}
           </span>
         </div>
-        <label className="field check">
+        <label className="field check span2">
           <input id="ed-refill" type="checkbox" checked={s.refill} onChange={(e) => set('refill', e.target.checked)} />
           <span>{t('Рефіл (без котушки)')}</span>
         </label>

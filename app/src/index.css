@@ -292,7 +292,7 @@ input:disabled, select:disabled { opacity: 0.65; cursor: not-allowed; }
 
 /* save window after scanning: small, two taps per box */
 .scanner .overlay { z-index: 30; }
-.wz-center { align-items: center; padding: 16px; }
+.wz-center { align-items: center; padding: 16px; background: rgb(0 0 0 / 0.5); }
 .wz-mini {
   width: 100%; max-width: 340px; display: grid; gap: 10px; padding: 14px;
   background: var(--bg); color: var(--ink); border-radius: 18px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.35);
@@ -307,6 +307,8 @@ input:disabled, select:disabled { opacity: 0.65; cursor: not-allowed; }
 .wz-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .wz-seg button { min-height: 44px; font-weight: 600; }
 .wz-seg.ask button { border-color: #f5a623; }
+.wz-mini .wz-seg button.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.wz-mini button.ghost { background: transparent; border-color: transparent; }
 .scanner .wz-mini button { color: var(--ink); background: var(--panel); border: 1px solid var(--line); }
 .scanner .wz-mini button.ghost { background: transparent; border-color: transparent; }
 .scanner .wz-mini button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }

@@ -7,6 +7,7 @@ import { colorByCode, loadStoredCatalog } from './data/catalog'
 import { getSyncSettings, syncNow } from './data/sync'
 import { SpoolDisk } from './components/SpoolDisk'
 import { LiveScanner } from './components/LiveScanner'
+import { SaveWizard } from './components/SaveWizard'
 import { SpoolEditor } from './components/SpoolEditor'
 import { ProgressRings } from './components/ProgressRings'
 import { Settings } from './components/Settings'
@@ -70,6 +71,8 @@ export default function App() {
   const [sort, setSort] = useState<Sort>('location')
   // Editors to show one after another (several photos at once); the first one is open.
   const [queue, setQueue] = useState<Editing[]>([])
+  // Exactly recognised new spools from photos: the small save window, then the full card for the rest.
+  const [quick, setQuick] = useState<{ sure: Editing[]; rest: Editing[] } | null>(null)
   const [scanning, setScanning] = useState(false)
   // Selection mode for bulk actions: ids of chosen spools (null = not selecting).
   const [picked, setPicked] = useState<Set<string> | null>(null)
@@ -312,13 +315,19 @@ export default function App() {
     // Spool or refill not seen: say so (the SKU is on the other side of a refill's label).
     for (const e of found)
       if (e.isNew && e.exact && !e.refillKnown) e.note = `${e.note} · ${t('котушка чи рефіл — перевір: SKU на іншому боці етикетки')}`
-    const m = found.length
-    const list = found.map((e, i) => (m > 1 ? { ...e, step: `${i + 1} / ${m}` } : e))
-    setQueue(list)
-    if (list[0]) say(list[0])
-    // Pip-pip for every exactly recognised photo (one pip if none).
-    const sure = list.filter((e) => e.exact).length
-    if (sure) beep(2)
+    if (found.some((e) => e.exact)) beep(2) // pip-pip when something was recognised exactly
+    // Sure new spools go to the small window (new or opened, spool or refill); the rest open the full card.
+    const sure = found.filter((e) => e.isNew && e.exact && !e.check)
+    const rest = found.filter((e) => !sure.includes(e))
+    if (sure.length) setQuick({ sure, rest })
+    else openCards(rest)
+  }
+
+  function openCards(list: Editing[]) {
+    const m = list.length
+    const steps = list.map((e, i) => (m > 1 ? { ...e, step: `${i + 1} / ${m}` } : e))
+    setQueue(steps)
+    if (steps[0]) say(steps[0])
   }
 
 
@@ -580,6 +589,24 @@ export default function App() {
         />
       )}
 
+      {quick && (
+        <SaveWizard
+          items={quick.sure.map((e) => ({ key: e.spool.id, fields: e.spool, count: 1 }))}
+          location=""
+          onBack={() => {
+            // ✕: check them in the full card instead
+            const all = [...quick.sure, ...quick.rest]
+            setQuick(null)
+            openCards(all)
+          }}
+          onDone={(n) => {
+            notify(t('Додано котушок: {n}', { n }))
+            const rest = quick.rest
+            setQuick(null)
+            openCards(rest)
+          }}
+        />
+      )}
       {settings && <Settings onClose={() => setSettings(false)} notify={notify} />}
 
       {toast && (

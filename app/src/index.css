@@ -260,6 +260,11 @@ input:disabled, select:disabled { opacity: 0.65; cursor: not-allowed; }
 .scan-tips li { margin: 4px 0; }
 .scan-tips button { color: #fff; }
 .scan-hint { margin: 0 0 8px; padding: 6px 10px; border-radius: 10px; background: color-mix(in srgb, #f5a623 18%, transparent); font-size: 13px; }
+.scan-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+.scan-mode button { min-height: 40px; font-weight: 600; color: #fff; background: rgb(255 255 255 / 0.1); border: 1px solid rgb(255 255 255 / 0.25); }
+.scan-mode button.on { background: #fff; color: #111; border-color: #fff; }
+.scan-check { display: flex; gap: 8px; align-items: center; margin: 0 0 8px; font-size: 14px; }
+.scan-missing { opacity: 0.75; }
 .scan-ask { display: inline-flex; gap: 6px; margin-left: 6px; vertical-align: middle; }
 .scan-list .scan-ask button { min-width: 0; min-height: 30px; font-size: 13px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; }
 .scan-list { list-style: none; margin: 0 0 8px; padding: 0; max-height: 30dvh; overflow-y: auto; }

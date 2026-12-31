@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { db, type Spool } from '../data/db'
+import { blankSpool, db, saveSpool, type Spool } from '../data/db'
 import { colorByCode } from '../data/catalog'
 import { productCode, readBarcode } from '../features/barcode'
 import { openReader, readPicture, type LabelGuess } from '../features/label'
@@ -28,6 +28,19 @@ interface Props {
   onPickPhotos: () => void
   /** Read one of our NFC spool tags instead (only where NFC works). */
   onNfc?: () => void
+}
+
+/** Move mode: a spool of the catalogue found by scanning its box, and where it was. */
+interface Move {
+  spool: Spool
+  from: string
+}
+
+/** Move mode: a box that is not in the catalogue (it can be added at the new place). */
+interface Missing {
+  key: string
+  fields: Partial<Spool>
+  count: number
 }
 
 /** The same box stays in view for a while: count it again only after it was out of sight this long. */
@@ -67,6 +80,18 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
   const [tips, setTips] = useState(false)
   const [wizard, setWizard] = useState(false)
   const hold = useRef(false) // the scanner rests while the save wizard is open
+  // Move mode: scan boxes you are carrying to another place; the spools already in the catalogue change place.
+  const [mode, setMode] = useState<'add' | 'move'>('add')
+  const [moves, setMoves] = useState<Move[]>([])
+  const [missing, setMissing] = useState<Missing[]>([])
+  const [addMissing, setAddMissing] = useState(false) // moving, not adding: off unless the person ticks it
+  const modeRef = useRef(mode)
+  const target = useRef(location)
+  const taken = useRef(new Set<string>()) // spools already picked in this move
+  useEffect(() => {
+    modeRef.current = mode
+    target.current = location
+  })
   const track = useRef<MediaStreamTrack | null>(null)
   const open = useRef(onOpenSpool)
   useEffect(() => {
@@ -99,6 +124,10 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
       if (waiting && ean && !waiting.ean) waiting.ean = ean // the barcode read on a later frame of the same side
       if (prev && (now - prev < AGAIN_MS || !left)) return false // still the same box in view
       const { key, ...fields } = f
+      if (modeRef.current === 'move') {
+        void pickForMove(key, fields)
+        return true
+      }
 
       // The SKU side of a box whose barcode side was just counted: complete that box instead of adding one.
       if (fields.refill !== undefined) {
@@ -128,6 +157,47 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
       setFlash({ text: `${fields.material} · ${fields.colorName}`, hex: fields.hex ?? '#9aa0a6' })
       setTimeout(() => setFlash(null), 1200)
       return true
+    }
+
+    /** Move mode: the catalogue spool behind a scanned box (not already picked, not already at the new place). */
+    async function pickForMove(key: string, fields: Partial<Spool>, id?: string) {
+      const all = await db.spools.filter((x) => !x.deleted).toArray()
+      const fits = (x: Spool) =>
+        id
+          ? x.id === id
+          : (!!fields.barcode && x.barcode === fields.barcode) ||
+            (x.colorCode === fields.colorCode &&
+              (x.netWeight || 1000) === (fields.netWeight || 1000) &&
+              (fields.refill === undefined || !!x.refill === fields.refill))
+      const free = all.filter((x) => fits(x) && !taken.current.has(x.id) && x.location !== target.current)
+      // Boxes carried together usually come from one place: prefer the place of the last picked spool, then full ones.
+      const lastFrom = [...taken.current].length ? all.find((x) => x.id === [...taken.current].at(-1))?.location : undefined
+      free.sort((a, b) => Number(b.location === lastFrom) - Number(a.location === lastFrom) || b.remaining - a.remaining)
+      const pick = free[0]
+      if (pick) {
+        taken.current.add(pick.id)
+        setMoves((list) => [{ spool: pick, from: pick.location }, ...list])
+        beep(2)
+        setFlash({ text: `${pick.colorName} · ${pick.location || t('Без місця')} →`, hex: pick.hex || '#9aa0a6' })
+      } else if (id) {
+        beep(1)
+        setFlash({ text: t('Ця котушка вже тут'), hex: '#9aa0a6' })
+      } else if (all.some((x) => fits(x))) {
+        // In the catalogue, but already picked in this move or already at the new place: nothing to do.
+        beep(1)
+        setFlash({ text: `${fields.colorName} · ${t('вже переміщено')}`, hex: fields.hex ?? '#9aa0a6' })
+      } else {
+        setMissing((list) => {
+          const i = list.findIndex((x) => x.key === key)
+          if (i < 0) return [{ key, fields, count: 1 }, ...list]
+          const copy = [...list]
+          copy[i] = { ...copy[i], count: copy[i].count + 1 }
+          return copy
+        })
+        beep(1)
+        setFlash({ text: `${fields.colorName} · ${t('немає в каталозі')}`, hex: fields.hex ?? '#9aa0a6' })
+      }
+      setTimeout(() => setFlash(null), 1200)
     }
 
     async function run() {
@@ -166,6 +236,15 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
         if (stop) break
 
         const own = parseSpoolId(hit?.text)
+        if (own && modeRef.current === 'move') {
+          // Our QR label names the exact spool: move that one.
+          const k = 'id:' + own
+          const prevSeen = lastSeen.get(k)
+          lastSeen.set(k, Date.now())
+          if (!prevSeen || Date.now() - prevSeen > AGAIN_MS) await pickForMove(k, {}, own)
+          await sleep(150)
+          continue
+        }
         if (own) {
           stop = true
           open.current(own)
@@ -222,6 +301,25 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
   }
 
   const total = items.reduce((n, x) => n + x.count, 0)
+  const toAdd = missing.reduce((n, x) => n + x.count, 0)
+  const moving = moves.length + (addMissing ? toAdd : 0)
+  const busy = items.length > 0 || moves.length > 0 || missing.length > 0
+
+  async function moveAll() {
+    hold.current = true
+    const where = location
+    for (const m of moves) await saveSpool({ ...m.spool, location: where })
+    if (addMissing)
+      for (const x of missing)
+        for (let i = 0; i < x.count; i++) await saveSpool(blankSpool({ ...x.fields, refill: x.fields.refill ?? false, location: where }))
+    notify(t('Переміщено в «{place}»: {n}', { place: where || t('Без місця'), n: moving }))
+    onClose()
+  }
+
+  const unmove = (id: string) => {
+    taken.current.delete(id)
+    setMoves((list) => list.filter((m) => m.spool.id !== id))
+  }
   const unsure = items.some((x) => x.fields.refill === undefined)
 
   /** The person answers "spool or refill" for boxes whose SKU side was not scanned. */
@@ -247,12 +345,12 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
         <button className="ghost" onClick={onClose} aria-label={t('Закрити')}>✕</button>
         <span className="scan-status" role="status">{status}</span>
         {/* Hidden once boxes are scanned: switching to photos would drop the unsaved list. */}
-        {items.length === 0 && (
+        {!busy && mode === 'add' && (
           <button className="ghost scan-photos" onClick={onPickPhotos} aria-label={t('Вибрати фото з альбому')}>
             🖼 {t('Фото')}
           </button>
         )}
-        {onNfc && items.length === 0 && (
+        {onNfc && !busy && mode === 'add' && (
           <button className="ghost scan-photos" onClick={onNfc} aria-label={t('Зчитати NFC-мітку котушки')}>
             NFC
           </button>
@@ -272,6 +370,7 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
             <li>{t('Котушка чи рефіл, Bambu Lab пише лише в артикулі (SKU): …-SPL — з котушкою, …-SPLFREE — рефіл.')}</li>
             <li>{t('На коробках з котушкою SKU під штрихкодом. На рефілах — на іншому боці етикетки: поверни коробку, і запис уточниться.')}</li>
             <li>{t("Після цього штрихкод запам'ятовується: такі ж коробки далі розпізнаються одразу.")}</li>
+            <li>{t('«Перемістити»: вибери нове місце й скануй коробки, які переносиш. Котушки з каталогу змінять місце, відсутні в каталозі додаються, лише якщо поставиш галочку.')}</li>
           </ul>
           <button className="ghost" onClick={() => setTips(false)}>{t('Зрозуміло')}</button>
         </div>
@@ -282,6 +381,47 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
         </div>
       )}
       <footer className="scan-bottom">
+        {!busy && (
+          <div className="scan-mode" role="radiogroup" aria-label={t('Що робити')}>
+            <button role="radio" aria-checked={mode === 'add'} className={mode === 'add' ? 'on' : ''} onClick={() => setMode('add')}>
+              {t('Додати')}
+            </button>
+            <button role="radio" aria-checked={mode === 'move'} className={mode === 'move' ? 'on' : ''} onClick={() => setMode('move')}>
+              {t('Перемістити')}
+            </button>
+          </div>
+        )}
+        {mode === 'move' && !location && <p className="scan-hint">→ {t('Вибери нижче, куди переносиш, і скануй коробки.')}</p>}
+        {(moves.length > 0 || missing.length > 0) && (
+          <ul className="scan-list">
+            {moves.map((m) => (
+              <li key={m.spool.id}>
+                <SpoolDisk hex={m.spool.hex || '#9aa0a6'} pct={Math.round((100 * m.spool.remaining) / (m.spool.netWeight || 1000))} size={30} />
+                <span className="grow">
+                  <b>{m.spool.colorName}</b>
+                  <span className="muted small"> · {m.from || t('Без місця')} → {location || '…'}</span>
+                </span>
+                <button className="ghost" onClick={() => unmove(m.spool.id)} aria-label={t('Прибрати')}>✕</button>
+              </li>
+            ))}
+            {missing.map((x) => (
+              <li key={'n' + x.key} className="scan-missing">
+                <SpoolDisk hex={x.fields.hex ?? '#9aa0a6'} pct={100} size={30} />
+                <span className="grow">
+                  <b>{x.fields.colorName}</b>
+                  <span className="muted small"> · {t('немає в каталозі')}{x.count > 1 ? ` ×${x.count}` : ''}</span>
+                </span>
+                <button className="ghost" onClick={() => setMissing((l) => l.filter((y) => y.key !== x.key))} aria-label={t('Прибрати')}>✕</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {missing.length > 0 && (
+          <label className="scan-check">
+            <input type="checkbox" checked={addMissing} onChange={(e) => setAddMissing(e.target.checked)} />
+            <span>{t('Додати відсутні ({n}) у нове місце', { n: toAdd })}</span>
+          </label>
+        )}
         {unsure && <p className="scan-hint">↻ {t('Котушка чи рефіл? Поверни коробку стороною з SKU або вибери нижче.')}</p>}
         {items.length > 0 && (
           <ul className="scan-list">
@@ -309,9 +449,15 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
           <span className="grow">
             <LocationSelect value={location} usage={usage} onChange={setLocation} notify={notify} />
           </span>
-          <button className="primary" disabled={!total || wizard} onClick={saveAll}>
-            {t('Зберегти')} {total || ''}
-          </button>
+          {mode === 'add' ? (
+            <button className="primary" disabled={!total || wizard} onClick={saveAll}>
+              {t('Зберегти')} {total || ''}
+            </button>
+          ) : (
+            <button className="primary" disabled={!moving || !location} onClick={moveAll}>
+              {t('Перемістити')} {moving || ''}
+            </button>
+          )}
         </div>
       </footer>
       {wizard && (

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { blankSpool, db, saveSpool, type Spool } from '../data/db'
 import { colorByCode } from '../data/catalog'
 import { productCode, readBarcode } from '../features/barcode'
-import { openReader, readPicture, type LabelGuess } from '../features/label'
+import { openReader, readPicture, scanPhoto, type LabelGuess } from '../features/label'
 import { parseSpoolId } from '../features/links'
 import { t } from '../i18n'
 import { beep } from '../features/sound'
@@ -88,6 +88,9 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
   const modeRef = useRef(mode)
   const target = useRef(location)
   const taken = useRef(new Set<string>()) // spools already picked in this move
+  const pick = useRef<(key: string, fields: Partial<Spool>, id?: string) => Promise<void>>(async () => {})
+  const pics = useRef<HTMLInputElement>(null)
+  const [photoAt, setPhotoAt] = useState<{ i: number; n: number } | null>(null) // move mode: photos being read
   useEffect(() => {
     modeRef.current = mode
     target.current = location
@@ -199,6 +202,7 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
       }
       setTimeout(() => setFlash(null), 1200)
     }
+    pick.current = pickForMove
 
     async function run() {
       try {
@@ -316,6 +320,43 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
     onClose()
   }
 
+  /** Move mode by photos: each photo is one box; the camera rests meanwhile, the list stays. */
+  async function movePhotos(files: File[]) {
+    if (!files.length) return
+    hold.current = true
+    let unread = 0
+    try {
+      for (let i = 0; i < files.length; i++) {
+        setPhotoAt({ i, n: files.length })
+        const { barcode: hit, guess } = await scanPhoto(files[i]).catch(() => ({ barcode: null, guess: null }))
+        const own = parseSpoolId(hit?.text)
+        if (own) {
+          await pick.current('id:' + own, {}, own)
+          continue
+        }
+        const ean = productCode(hit)
+        let f = guess ? toFields(guess, ean) : null
+        if (!f && ean) {
+          // Only the barcode was read: a saved spool with the same box barcode tells the filament.
+          const twin = await db.spools.where('barcode').equals(ean).first()
+          const c = twin?.colorCode ? colorByCode(twin.colorCode) : undefined
+          if (c && twin) f = { ...fromCatalog(c.code, twin.refill, twin.netWeight), barcode: ean }
+        }
+        if (!f) {
+          unread++
+          continue
+        }
+        const { key, ...fields } = f
+        // A neighbouring box's barcode may be in the photo: match by the barcode only when it was proven by the SKU.
+        await pick.current(key, guess?.matchedBy === 'sku' || !guess?.colorCode ? fields : { ...fields, barcode: '' })
+      }
+    } finally {
+      setPhotoAt(null)
+      hold.current = false
+    }
+    if (unread) notify(t('Не розпізнано фото: {n}', { n: unread }))
+  }
+
   const unmove = (id: string) => {
     taken.current.delete(id)
     setMoves((list) => list.filter((m) => m.spool.id !== id))
@@ -341,6 +382,11 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
     <div className="scanner" role="dialog" aria-label={t('Сканер')}>
       <video ref={video} playsInline muted autoPlay />
       <div className="scan-frame" aria-hidden />
+      {photoAt && (
+        <div className="scan-flash scan-reading" role="status">
+          {t('Читаю фото {i} з {n}…', { i: photoAt.i + 1, n: photoAt.n })}
+        </div>
+      )}
       <header className="scan-top">
         <button className="ghost" onClick={onClose} aria-label={t('Закрити')}>✕</button>
         <span className="scan-status" role="status">{status}</span>
@@ -350,6 +396,16 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
             🖼 {t('Фото')}
           </button>
         )}
+        {mode === 'move' && !photoAt && (
+          <button className="ghost scan-photos" onClick={() => pics.current?.click()} aria-label={t('Перемістити за фото з альбому')}>
+            🖼 {t('Фото')}
+          </button>
+        )}
+        <input ref={pics} type="file" accept="image/*" multiple hidden onChange={(e) => {
+          const files = [...(e.target.files ?? [])]
+          e.target.value = ''
+          void movePhotos(files)
+        }} />
         {onNfc && !busy && mode === 'add' && (
           <button className="ghost scan-photos" onClick={onNfc} aria-label={t('Зчитати NFC-мітку котушки')}>
             NFC
@@ -370,7 +426,7 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
             <li>{t('Котушка чи рефіл, Bambu Lab пише лише в артикулі (SKU): …-SPL — з котушкою, …-SPLFREE — рефіл.')}</li>
             <li>{t('На коробках з котушкою SKU під штрихкодом. На рефілах — на іншому боці етикетки: поверни коробку, і запис уточниться.')}</li>
             <li>{t("Після цього штрихкод запам'ятовується: такі ж коробки далі розпізнаються одразу.")}</li>
-            <li>{t('«Перемістити»: вибери нове місце й скануй коробки, які переносиш. Котушки з каталогу змінять місце, відсутні в каталозі додаються, лише якщо поставиш галочку.')}</li>
+            <li>{t('«Перемістити»: вибери нове місце й скануй коробки, які переносиш, камерою або кнопкою «Фото» (одне фото — одна коробка). Котушки з каталогу змінять місце, відсутні в каталозі додаються, лише якщо поставиш галочку.')}</li>
           </ul>
           <button className="ghost" onClick={() => setTips(false)}>{t('Зрозуміло')}</button>
         </div>

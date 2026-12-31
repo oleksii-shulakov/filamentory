@@ -9,7 +9,7 @@ import { SpoolDisk } from './components/SpoolDisk'
 import { LiveScanner } from './components/LiveScanner'
 import { SaveWizard } from './components/SaveWizard'
 import { SpoolEditor } from './components/SpoolEditor'
-import { ProgressRings } from './components/ProgressRings'
+import { PhotoProgress } from './components/ProgressRings'
 import { Settings } from './components/Settings'
 import { Sheet } from './components/Sheet'
 import { photoCanvas, release, scanPhoto } from './features/label'
@@ -506,22 +506,7 @@ export default function App() {
       </nav>
       )}
 
-      {ocr !== null && (
-        <div className="overlay">
-          <div className="busy">
-            <ProgressRings photo={ocr.p} total={(ocr.i + ocr.p) / ocr.n} step={ocr.i} />
-            {ocr.n > 1 && <p className="muted small">{t('Фото {i} з {n}', { i: ocr.i + 1, n: ocr.n })}</p>}
-            <p>{t('Читаю етикетку… {p}%', { p: Math.round(ocr.p * 100) })}</p>
-            {ocr.n > 1 && (
-              <p className="small legend">
-                <span className="dot photo" /> {t('це фото')} {Math.round(ocr.p * 100)}%
-                <span className="dot total" /> {t('усього')} {Math.round(((ocr.i + ocr.p) / ocr.n) * 100)}%
-              </p>
-            )}
-            <p className="muted small">{t('Перший раз завантажується модуль розпізнавання.')}</p>
-          </div>
-        </div>
-      )}
+      {ocr !== null && <PhotoProgress p={ocr.p} i={ocr.i} n={ocr.n} />}
 
       {nfcScan && (
         <Sheet title="NFC" onClose={closeNfc}>

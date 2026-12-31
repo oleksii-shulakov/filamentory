@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 /**
  * Two rings around the pulsing dot: inner = the photo being read now, outer = all photos together.
  * With a single photo both move together.
@@ -37,6 +38,26 @@ export function ProgressRings({ photo, total, step = 0, size = 112 }: { photo: n
         {ring(39, photo, 'photo', step)}
       </svg>
       <span className="pulse" />
+    </div>
+  )
+}
+
+/** Reading photos: rings for this photo and all of them, with counters. `p` is this photo's progress (0–1). */
+export function PhotoProgress({ p, i, n }: { p: number; i: number; n: number }) {
+  return (
+    <div className="overlay">
+      <div className="busy">
+        <ProgressRings photo={p} total={(i + p) / n} step={i} />
+        {n > 1 && <p className="muted small">{t('Фото {i} з {n}', { i: i + 1, n })}</p>}
+        <p>{t('Читаю етикетку… {p}%', { p: Math.round(p * 100) })}</p>
+        {n > 1 && (
+          <p className="small legend">
+            <span className="dot photo" /> {t('це фото')} {Math.round(p * 100)}%
+            <span className="dot total" /> {t('усього')} {Math.round(((i + p) / n) * 100)}%
+          </p>
+        )}
+        <p className="muted small">{t('Перший раз завантажується модуль розпізнавання.')}</p>
+      </div>
     </div>
   )
 }

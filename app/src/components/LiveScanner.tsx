@@ -10,6 +10,7 @@ import { keepSamples } from '../features/samples'
 import { SaveWizard } from './SaveWizard'
 import { LocationSelect } from './LocationSelect'
 import { SpoolDisk } from './SpoolDisk'
+import { PhotoProgress } from './ProgressRings'
 
 /** One kind of filament found while scanning, and how many boxes of it. */
 interface Found {
@@ -90,7 +91,11 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
   const taken = useRef(new Set<string>()) // spools already picked in this move
   const pick = useRef<(key: string, fields: Partial<Spool>, id?: string) => Promise<void>>(async () => {})
   const pics = useRef<HTMLInputElement>(null)
-  const [photoAt, setPhotoAt] = useState<{ i: number; n: number } | null>(null) // move mode: photos being read
+  const [photoAt, setPhotoAt] = useState<{ p: number; i: number; n: number } | null>(null) // move mode: photos being read
+  // Move mode by photos: how many were read, and the ones not recognised (shown in the list with their picture).
+  const [shots, setShots] = useState({ n: 0, ok: 0 })
+  const [unread, setUnread] = useState<{ id: number; url: string; label: string }[]>([])
+  const [cam, setCam] = useState(true) // off once photos are used: the camera is not needed then
   useEffect(() => {
     modeRef.current = mode
     target.current = location
@@ -307,7 +312,7 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
   const total = items.reduce((n, x) => n + x.count, 0)
   const toAdd = missing.reduce((n, x) => n + x.count, 0)
   const moving = moves.length + (addMissing ? toAdd : 0)
-  const busy = items.length > 0 || moves.length > 0 || missing.length > 0
+  const busy = items.length > 0 || moves.length > 0 || missing.length > 0 || shots.n > 0
 
   async function moveAll() {
     hold.current = true
@@ -323,15 +328,24 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
   /** Move mode by photos: each photo is one box; the camera rests meanwhile, the list stays. */
   async function movePhotos(files: File[]) {
     if (!files.length) return
+    // Photos instead of the camera: turn it off (no scanning, no battery), it can be turned back on.
     hold.current = true
-    let unread = 0
+    setCam(false)
+    if (track.current) track.current.enabled = false
+    const base = shots.n
     try {
       for (let i = 0; i < files.length; i++) {
-        setPhotoAt({ i, n: files.length })
-        const { barcode: hit, guess } = await scanPhoto(files[i]).catch(() => ({ barcode: null, guess: null }))
+        setPhotoAt({ p: 0, i, n: files.length })
+        const bad = () => {
+          const url = URL.createObjectURL(files[i])
+          setUnread((l) => [...l, { id: base + i, url, label: t('Фото {i}', { i: base + i + 1 }) }])
+          setShots((x) => ({ ...x, n: x.n + 1 }))
+        }
+        const { barcode: hit, guess } = await scanPhoto(files[i], (p) => setPhotoAt((o) => ({ p: o && o.i === i ? Math.max(o.p, p) : p, i, n: files.length }))).catch(() => ({ barcode: null, guess: null }))
         const own = parseSpoolId(hit?.text)
         if (own) {
           await pick.current('id:' + own, {}, own)
+          setShots((x) => ({ n: x.n + 1, ok: x.ok + 1 }))
           continue
         }
         const ean = productCode(hit)
@@ -343,19 +357,25 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
           if (c && twin) f = { ...fromCatalog(c.code, twin.refill, twin.netWeight), barcode: ean }
         }
         if (!f) {
-          unread++
+          bad()
           continue
         }
         const { key, ...fields } = f
         // A neighbouring box's barcode may be in the photo: match by the barcode only when it was proven by the SKU.
         await pick.current(key, guess?.matchedBy === 'sku' || !guess?.colorCode ? fields : { ...fields, barcode: '' })
+        setShots((x) => ({ n: x.n + 1, ok: x.ok + 1 }))
       }
     } finally {
       setPhotoAt(null)
-      hold.current = false
     }
-    if (unread) notify(t('Не розпізнано фото: {n}', { n: unread }))
   }
+
+  function cameraOn() {
+    if (track.current) track.current.enabled = true
+    setCam(true)
+    hold.current = false
+  }
+  useEffect(() => () => unread.forEach((x) => URL.revokeObjectURL(x.url)), []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const unmove = (id: string) => {
     taken.current.delete(id)
@@ -379,21 +399,22 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
     setItems((list) => list.map((x) => (x.key === key ? { ...x, count: x.count + d } : x)).filter((x) => x.count > 0))
 
   return (
-    <div className="scanner" role="dialog" aria-label={t('Сканер')}>
+    <div className={cam ? 'scanner' : 'scanner cam-off'} role="dialog" aria-label={t('Сканер')}>
       <video ref={video} playsInline muted autoPlay />
       <div className="scan-frame" aria-hidden />
-      {photoAt && (
-        <div className="scan-flash scan-reading" role="status">
-          {t('Читаю фото {i} з {n}…', { i: photoAt.i + 1, n: photoAt.n })}
-        </div>
-      )}
+      {photoAt && <PhotoProgress p={photoAt.p} i={photoAt.i} n={photoAt.n} />}
       <header className="scan-top">
         <button className="ghost" onClick={onClose} aria-label={t('Закрити')}>✕</button>
-        <span className="scan-status" role="status">{status}</span>
+        <span className="scan-status" role="status">{cam ? status : t('Камера вимкнена')}</span>
         {/* Hidden once boxes are scanned: switching to photos would drop the unsaved list. */}
         {!busy && mode === 'add' && (
           <button className="ghost scan-photos" onClick={onPickPhotos} aria-label={t('Вибрати фото з альбому')}>
             🖼 {t('Фото')}
+          </button>
+        )}
+        {!cam && !photoAt && (
+          <button className="ghost scan-photos" onClick={cameraOn} aria-label={t('Увімкнути камеру')}>
+            📷 {t('Камера')}
           </button>
         )}
         {mode === 'move' && !photoAt && (
@@ -448,7 +469,13 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
           </div>
         )}
         {mode === 'move' && !location && <p className="scan-hint">→ {t('Вибери нижче, куди переносиш, і скануй коробки.')}</p>}
-        {(moves.length > 0 || missing.length > 0) && (
+        {shots.n > 0 && (
+          <p className="scan-sum" role="status">
+            {t('Фото: {n} · розпізнано {ok}', { n: shots.n, ok: shots.ok })}
+            {shots.n > shots.ok && <b> · {t('не розпізнано {n}', { n: shots.n - shots.ok })}</b>}
+          </p>
+        )}
+        {(moves.length > 0 || missing.length > 0 || unread.length > 0) && (
           <ul className="scan-list">
             {moves.map((m) => (
               <li key={m.spool.id}>
@@ -468,6 +495,16 @@ export function LiveScanner({ usage, notify, onOpenSpool, onClose, onPickPhotos,
                   <span className="muted small"> · {t('немає в каталозі')}{x.count > 1 ? ` ×${x.count}` : ''}</span>
                 </span>
                 <button className="ghost" onClick={() => setMissing((l) => l.filter((y) => y.key !== x.key))} aria-label={t('Прибрати')}>✕</button>
+              </li>
+            ))}
+            {unread.map((x) => (
+              <li key={'u' + x.id} className="scan-missing scan-unread">
+                <img src={x.url} alt="" />
+                <span className="grow">
+                  <b>{x.label}</b>
+                  <span className="muted small"> · {t('не розпізнано — не переміщено')}</span>
+                </span>
+                <button className="ghost" onClick={() => { URL.revokeObjectURL(x.url); setUnread((l) => l.filter((y) => y.id !== x.id)) }} aria-label={t('Прибрати')}>✕</button>
               </li>
             ))}
           </ul>
